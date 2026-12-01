@@ -33,6 +33,7 @@ internal class NewPipeGateway(
     }
 
     private fun initializeNewPipe() {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         if (isInitialized) return
         synchronized(newPipeInitLock) {
             if (!isInitialized) {

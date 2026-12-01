@@ -2,6 +2,7 @@ package com.ivor.ivormusic.data
 
 import org.w3c.dom.Element
 import java.io.StringReader
+import java.nio.ByteBuffer
 import javax.xml.parsers.DocumentBuilderFactory
 import org.xml.sax.InputSource
 import kotlin.math.roundToLong
@@ -26,6 +27,39 @@ internal object LyricsParser {
             normalized.startsWith("<") || normalized.startsWith("{") || normalized.startsWith("[") -> null
             else -> parsePlain(normalized)
         }?.takeIf { parsed -> parsed.lines.any { it.text.isNotBlank() } }
+    }
+
+    fun parseUnsyncedText(content: String): ParsedLyrics? =
+        parsePlain(content.removePrefix("\uFEFF"), skipMetadata = false)
+
+    internal fun decodeSylt(payload: ByteArray, encoding: Int, timestampFormat: Int): ParsedLyrics? {
+        if (timestampFormat != 2) return null
+        val charset = when (encoding) {
+            0 -> Charsets.ISO_8859_1
+            1 -> Charsets.UTF_16
+            2 -> Charsets.UTF_16BE
+            3 -> Charsets.UTF_8
+            else -> return null
+        }
+        val terminatorWidth = if (encoding == 1 || encoding == 2) 2 else 1
+        val data = ByteBuffer.wrap(payload)
+        val lines = mutableListOf<LrcLine>()
+        while (data.hasRemaining()) {
+            val start = data.position()
+            var end = start
+            while (end <= payload.size - terminatorWidth) {
+                if (payload[end] == 0.toByte() &&
+                    (terminatorWidth == 1 || payload[end + 1] == 0.toByte())) break
+                end += terminatorWidth
+            }
+            if (end > payload.size - terminatorWidth - Int.SIZE_BYTES) return null
+            val text = String(payload, start, end - start, charset).trim()
+            data.position(end + terminatorWidth)
+            val timeMs = data.int.toLong() and 0xFFFF_FFFFL
+            if (text.isNotBlank()) lines += LrcLine(timeMs, text)
+        }
+        return lines.takeIf { it.isNotEmpty() }
+            ?.let { ParsedLyrics(it.sortedBy(LrcLine::timeMs), LyricsSyncType.LINE) }
     }
 
     private fun normalize(content: String): String =
@@ -375,10 +409,10 @@ internal object LyricsParser {
             Character.UnicodeScript.HANGUL
         )
 
-    private fun parsePlain(content: String): ParsedLyrics? {
+    private fun parsePlain(content: String, skipMetadata: Boolean = true): ParsedLyrics? {
         val lines = content.lineSequence()
             .map { it.replace(whitespace, " ").trim() }
-            .filter { it.isNotBlank() && !metadataLine.matches(it) }
+            .filter { it.isNotBlank() && (!skipMetadata || !metadataLine.matches(it)) }
             .map { LrcLine(timeMs = -1L, text = it) }
             .toList()
         return lines.takeIf { it.isNotEmpty() }?.let { ParsedLyrics(it, LyricsSyncType.PLAIN) }

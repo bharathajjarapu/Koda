@@ -185,6 +185,7 @@ internal class YouTubeAccount(
         continuation: String? = null,
         session: YouTubeSession? = sessionManager.captureSession(),
     ): NotificationPage? = withContext(Dispatchers.IO) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@withContext null
         session ?: return@withContext null
         try {
             val body = JSONObject().put("context", webApi.webContext())

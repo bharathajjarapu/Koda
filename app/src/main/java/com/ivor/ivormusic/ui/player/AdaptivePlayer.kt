@@ -400,7 +400,7 @@ internal fun PlayerQueuePane(
                         )
                     }
                 }
-                item(key = "queue_pane_more") {
+                if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) item(key = "queue_pane_more") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()

@@ -90,6 +90,10 @@ internal class MusicStreamResolver(
 
     private suspend fun performResolution(originalItem: MediaItem): MediaItem {
         val videoId = originalItem.mediaId
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            if (originalItem.localConfiguration?.uri.isDeviceMediaUri()) return originalItem.withLocalSessionArtwork()
+            return withUri(originalItem, Uri.parse("error://resolution_failed/$videoId"))
+        }
         KLog.d(TAG, "Resolution: Starting for $videoId")
 
         // 1. Downloads
@@ -154,7 +158,7 @@ internal class MusicStreamResolver(
     private fun withUri(original: MediaItem, uri: Uri, duration: Long? = null): MediaItem {
         val metaBuilder = original.mediaMetadata.buildUpon()
         duration?.takeIf { it > 0L }?.let(metaBuilder::setDurationMs)
-        if (original.mediaMetadata.title == null) {
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && original.mediaMetadata.title == null) {
             val cachedInfo = cachedSong(original.mediaId)
             if (cachedInfo != null) {
                 metaBuilder.setTitle(cachedInfo.title)
@@ -171,6 +175,7 @@ internal class MusicStreamResolver(
             .setMediaMetadata(metaBuilder.build())
             .setTag(original.mediaId)
             .build()
+            .withLocalSessionArtwork()
     }
 
     /**

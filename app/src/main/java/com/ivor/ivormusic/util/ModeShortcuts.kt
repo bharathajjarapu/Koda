@@ -27,12 +27,18 @@ object ModeShortcuts {
 
     fun publish(context: Context) {
         val manager = context.getSystemService(ShortcutManager::class.java) ?: return
-        val shortcuts = listOf(
-            shortcut(context, "open_music", ACTION_OPEN_MUSIC,
-                R.string.shortcut_music, R.string.shortcut_music_long, R.drawable.ic_shortcut_music, rank = 0),
-            shortcut(context, "open_videos", ACTION_OPEN_VIDEOS,
-                R.string.shortcut_videos, R.string.shortcut_videos_long, R.drawable.ic_shortcut_videos, rank = 1),
-        )
+        val shortcuts = buildList {
+            add(
+                shortcut(context, "open_music", ACTION_OPEN_MUSIC,
+                    R.string.shortcut_music, R.string.shortcut_music_long, R.drawable.ic_shortcut_music, rank = 0)
+            )
+            if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                add(
+                    shortcut(context, "open_videos", ACTION_OPEN_VIDEOS,
+                        R.string.shortcut_videos, R.string.shortcut_videos_long, R.drawable.ic_shortcut_videos, rank = 1)
+                )
+            }
+        }
         // A launcher can refuse (rate limits, no launcher activity enabled
         // mid icon switch); the shortcuts are a convenience, never a crash.
         runCatching { manager.dynamicShortcuts = shortcuts }

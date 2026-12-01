@@ -51,6 +51,7 @@ class SponsorBlockRepository {
         videoId: String,
         categories: List<SponsorCategory>
     ): List<SponsorSegment> = withContext(Dispatchers.IO) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@withContext emptyList()
         if (videoId.isBlank() || categories.isEmpty()) return@withContext emptyList()
 
         cached(videoId, categories)?.let { return@withContext it }

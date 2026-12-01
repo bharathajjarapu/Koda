@@ -201,7 +201,10 @@ class YouTubeRepository(private val context: Context) {
     }
 
     /** Warm the identity off the critical path; see [VisitorIdentity.prefetch]. */
-    suspend fun prefetchVisitorData() = http.visitorIdentity.prefetch()
+    suspend fun prefetchVisitorData() {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
+        http.visitorIdentity.prefetch()
+    }
 
     /**
      * Replace the identity because *playback* failed, not resolution.

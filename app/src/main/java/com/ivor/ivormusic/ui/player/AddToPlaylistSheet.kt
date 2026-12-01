@@ -248,7 +248,8 @@ fun SongPlaylistPicker(
     val containing = localContents.filter { list -> list.songs.any { it.id == song.id } }
         .map { it.id }
         .toSet() + accountContaining
-    val isYouTube = song.source == com.ivor.ivormusic.data.SongSource.YOUTUBE
+    val isYouTube = !com.ivor.ivormusic.BuildConfig.LOCAL_EDITION &&
+        song.source == com.ivor.ivormusic.data.SongSource.YOUTUBE
 
     AddToPlaylistSheet(
         playlists = if (isYouTube) items else items.filter { it.id in localIds },

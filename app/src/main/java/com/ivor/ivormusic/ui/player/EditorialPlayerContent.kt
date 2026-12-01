@@ -629,29 +629,31 @@ private fun EditorialNowPlayingView(
                     ) {
                         LikeBurstIcon(isFavorite = isFavorite, iconSize = 20.dp)
                     }
-                    EditorialChip(
-                        checked = isDownloaded || isDownloading,
-                        onClick = { if (!isDownloading && !isLocalOriginal) onDownloadToggle() },
-                        accent = accent,
-                        field = field,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .captureAs("editorial.download", 51) { editorialButton(LayoutAction.DOWNLOAD, ButtonLook.OUTLINED) }
-                    ) {
-                        when {
-                            isLocalOriginal -> Icon(
-                                Icons.Rounded.Smartphone, "Local File",
-                                modifier = Modifier.size(20.dp)
-                            )
-                            isDownloading -> CircularWavyProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = field
-                            )
-                            else -> Icon(
-                                if (isDownloaded) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
-                                if (isDownloaded) "Downloaded" else "Download",
-                                modifier = Modifier.size(20.dp)
-                            )
+                    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                        EditorialChip(
+                            checked = isDownloaded || isDownloading,
+                            onClick = { if (!isDownloading && !isLocalOriginal) onDownloadToggle() },
+                            accent = accent,
+                            field = field,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .captureAs("editorial.download", 51) { editorialButton(LayoutAction.DOWNLOAD, ButtonLook.OUTLINED) }
+                        ) {
+                            when {
+                                isLocalOriginal -> Icon(
+                                    Icons.Rounded.Smartphone, "Local File",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                isDownloading -> CircularWavyProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = field
+                                )
+                                else -> Icon(
+                                    if (isDownloaded) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
+                                    if (isDownloaded) "Downloaded" else "Download",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                     EditorialChip(
@@ -1095,7 +1097,7 @@ internal fun EditorialQueueView(
                     }
                 }
 
-                item(key = "editorial_load_more") {
+                if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) item(key = "editorial_load_more") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()

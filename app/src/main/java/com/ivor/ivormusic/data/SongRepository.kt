@@ -4,6 +4,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,23 +31,31 @@ class SongRepository(private val context: Context) {
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         }
 
-        val projection = arrayOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM,
-            MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.ALBUM_ID,
-            MediaStore.Audio.Media.DATA, // File path for folder filtering
-            MediaStore.Audio.Media.DATE_ADDED, // Seconds since epoch, for "Recently added"
-            MediaStore.Audio.Media.TRACK
-        ) + if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            // API 30 columns: asking for them earlier fails the whole query,
-            // so older phones order albums by TRACK alone.
-            arrayOf(MediaStore.Audio.Media.CD_TRACK_NUMBER, MediaStore.Audio.Media.DISC_NUMBER)
-        } else {
-            emptyArray()
-        }
+        val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
+        val projection = buildList {
+            addAll(
+                listOf(
+                    MediaStore.Audio.Media._ID,
+                    MediaStore.Audio.Media.TITLE,
+                    MediaStore.Audio.Media.ARTIST,
+                    MediaStore.Audio.Media.ALBUM,
+                    MediaStore.Audio.Media.DURATION,
+                    MediaStore.Audio.Media.ALBUM_ID,
+                    MediaStore.Audio.Media.DATA, // File path for folder filtering
+                    MediaStore.Audio.Media.DATE_ADDED, // Seconds since epoch, for "Recently added"
+                    MediaStore.Audio.Media.TRACK
+                )
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                add(MediaStore.Audio.Media.CD_TRACK_NUMBER)
+                add(MediaStore.Audio.Media.DISC_NUMBER)
+                if (localEdition) {
+                    add(MediaStore.MediaColumns.ALBUM_ARTIST)
+                    add(MediaStore.Audio.Media.GENRE)
+                }
+            }
+            if (localEdition) add(MediaStore.Audio.Media.YEAR)
+        }.toTypedArray()
 
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
         val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
@@ -67,8 +76,22 @@ class SongRepository(private val context: Context) {
             val dataColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
             val dateAddedColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
             val trackColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
-            val cdTrackColumn = cursor.getColumnIndex(MediaStore.Audio.Media.CD_TRACK_NUMBER)
-            val discColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DISC_NUMBER)
+            val yearColumn = cursor.getColumnIndex(MediaStore.Audio.Media.YEAR)
+            val cdTrackColumn: Int
+            val discColumn: Int
+            val albumArtistColumn: Int
+            val genreColumn: Int
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                cdTrackColumn = cursor.getColumnIndex(MediaStore.Audio.Media.CD_TRACK_NUMBER)
+                discColumn = cursor.getColumnIndex(MediaStore.Audio.Media.DISC_NUMBER)
+                albumArtistColumn = cursor.getColumnIndex(MediaStore.MediaColumns.ALBUM_ARTIST)
+                genreColumn = cursor.getColumnIndex(MediaStore.Audio.Media.GENRE)
+            } else {
+                cdTrackColumn = -1
+                discColumn = -1
+                albumArtistColumn = -1
+                genreColumn = -1
+            }
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idColumn)
@@ -114,21 +137,35 @@ class SongRepository(private val context: Context) {
                     null
                 }
 
-                songs.add(
-                    Song.fromLocal(
-                        id = id,
-                        title = title,
-                        artist = artist,
-                        album = album,
-                        duration = duration,
-                        uri = contentUri,
-                        albumArtUri = albumArtUri,
-                        filePath = filePath,
-                        dateAdded = dateAdded,
-                        trackNumber = position.track,
-                        discNumber = position.disc
-                    )
+                val song = Song.fromLocal(
+                    id = id,
+                    title = title,
+                    artist = artist,
+                    album = album,
+                    duration = duration,
+                    uri = contentUri,
+                    albumArtUri = albumArtUri,
+                    filePath = filePath,
+                    dateAdded = dateAdded,
+                    trackNumber = position.track,
+                    discNumber = position.disc
                 )
+                songs += if (localEdition) {
+                    val releaseYear = if (yearColumn >= 0 && !cursor.isNull(yearColumn)) {
+                        cursor.getInt(yearColumn).takeIf { it > 0 }
+                    } else {
+                        null
+                    }
+                    val albumArtist = if (albumArtistColumn >= 0) cursor.getString(albumArtistColumn) else null
+                    val genre = if (genreColumn >= 0) cursor.getString(genreColumn) else null
+                    song.copy(
+                        releaseYear = releaseYear,
+                        albumArtist = optionalTag(albumArtist),
+                        genre = optionalTag(genre)
+                    )
+                } else {
+                    song
+                }
             }
         }
         // _ID is unique per row, so this only ever collapses one real case:
@@ -256,7 +293,10 @@ class SongRepository(private val context: Context) {
                         // No MediaStore here, so mtime is the best proxy available
                         dateAdded = file.lastModified().takeIf { it > 0 },
                         trackNumber = metadata?.position?.track,
-                        discNumber = metadata?.position?.disc
+                        discNumber = metadata?.position?.disc,
+                        releaseYear = metadata?.releaseYear,
+                        albumArtist = metadata?.albumArtist.orEmpty(),
+                        genre = metadata?.genre.orEmpty()
                     )
                     results.add(song)
                 }
@@ -269,10 +309,17 @@ class SongRepository(private val context: Context) {
         val artist: String?,
         val album: String?,
         val durationMs: Long?,
-        val position: AlbumPosition
+        val position: AlbumPosition,
+        val releaseYear: Int?,
+        val albumArtist: String,
+        val genre: String
     )
 
+    private fun optionalTag(value: String?): String =
+        value?.trim()?.takeUnless { it.equals("<unknown>", ignoreCase = true) }.orEmpty()
+
     private fun readManualMetadata(file: File): ManualAudioMetadata? {
+        val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
@@ -294,7 +341,26 @@ class SongRepository(private val context: Context) {
                     discNumber = retriever.extractMetadata(
                         MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER
                     )
-                )
+                ),
+                releaseYear = if (localEdition) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
+                        ?.trim()
+                        ?.substringBefore('-')
+                        ?.toIntOrNull()
+                        ?.takeIf { it > 0 }
+                } else {
+                    null
+                },
+                albumArtist = if (localEdition) {
+                    optionalTag(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST))
+                } else {
+                    ""
+                },
+                genre = if (localEdition) {
+                    optionalTag(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE))
+                } else {
+                    ""
+                }
             )
         } catch (_: RuntimeException) {
             null

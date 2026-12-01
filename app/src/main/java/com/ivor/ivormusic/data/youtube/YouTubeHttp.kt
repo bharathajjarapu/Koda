@@ -39,6 +39,9 @@ internal class YouTubeHttp(
         .dispatcher(sharedHttpDispatcher)
         .connectionPool(sharedConnectionPool)
         .addInterceptor { chain ->
+            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                throw IOException("YouTube is disabled in Koda Local")
+            }
             if (ThemePreferences.isLocalOnly(context)) {
                 throw IOException("Local only mode is on: network disabled")
             }

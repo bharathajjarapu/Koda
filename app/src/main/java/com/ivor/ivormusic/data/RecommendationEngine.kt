@@ -160,6 +160,7 @@ class RecommendationEngine(
         excludeIds: Set<String>,
         limit: Int = 10
     ): List<Song> {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return emptyList()
         val results = mutableListOf<Song>()
 
         // 1. Real related-songs radio for the current track
@@ -198,6 +199,7 @@ class RecommendationEngine(
      * favourite song (for discovery beyond exact-artist matches).
      */
     suspend fun getHomeRecommendations(limit: Int = 30): List<Song> = coroutineScope {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@coroutineScope emptyList()
         val profile = buildTasteProfile()
         if (profile.isEmpty()) {
             // Nothing local to personalize with yet — fall back to trending.
@@ -263,6 +265,7 @@ class RecommendationEngine(
         excludeIds: Set<String> = emptySet(),
         limit: Int = 40
     ): List<Song> = coroutineScope {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@coroutineScope emptyList()
         val profile = buildTasteProfile()
         if (profile.isEmpty()) {
             return@coroutineScope youTubeRepository
@@ -334,6 +337,7 @@ class RecommendationEngine(
         excludeArtistNames: Set<String> = emptySet(),
         limitPerShelf: Int = 12
     ): DiscoveryCollections = coroutineScope {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@coroutineScope DiscoveryCollections()
         val profile = buildTasteProfile()
         // Shuffled for the reason the song half shuffles its seeds: a refresh
         // returning the identical three shelves is a refresh that looks like it

@@ -1287,8 +1287,9 @@ class ThemePreferences(context: Context) {
          * ThemePreferences instance or flow subscription needed.
          */
         fun isLocalOnly(context: Context): Boolean =
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(KEY_LOCAL_ONLY_MODE, false)
+            com.ivor.ivormusic.BuildConfig.LOCAL_EDITION ||
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_LOCAL_ONLY_MODE, false)
 
         /**
          * Static fresh read for the orientation policy, which is applied from
@@ -1445,6 +1446,8 @@ class ThemePreferences(context: Context) {
      * has nothing stored and would otherwise find their library emptied.
      */
     private fun getLoadLocalSongsPreference(): Boolean {
+        // The device library is the whole Local Edition.
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return true
         return prefs.getBoolean(KEY_LOAD_LOCAL_SONGS, false)
     }
     
@@ -1467,6 +1470,7 @@ class ThemePreferences(context: Context) {
      * Save load local songs preference and update the flow.
      */
     fun setLoadLocalSongs(load: Boolean) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         prefs.edit().putBoolean(KEY_LOAD_LOCAL_SONGS, load).apply()
         _loadLocalSongs.value = load
     }
@@ -1615,6 +1619,7 @@ class ThemePreferences(context: Context) {
      * Get the stored video mode preference. Defaults to false (Music mode).
      */
     private fun getVideoModePreference(): Boolean {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return false
         return prefs.getBoolean(KEY_VIDEO_MODE, false)
     }
     
@@ -1622,8 +1627,9 @@ class ThemePreferences(context: Context) {
      * Save video mode preference and update the flow.
      */
     fun setVideoMode(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_VIDEO_MODE, enabled).apply()
-        _videoMode.value = enabled
+        val videoEnabled = enabled && !com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
+        prefs.edit().putBoolean(KEY_VIDEO_MODE, videoEnabled).apply()
+        _videoMode.value = videoEnabled
     }
     
     /**
@@ -1777,11 +1783,14 @@ class ThemePreferences(context: Context) {
      * The tab Home opens on: the user's chosen start screen, or the last one
      * they were on. The Library sits at a different index in each mode.
      */
-    fun getStartHomeTab(videoMode: Boolean): Int = when (readHomeNavigation().startTab) {
-        StartTab.LAST -> getLastHomeTab(videoMode)
-        StartTab.HOME -> 0
-        StartTab.SEARCH -> 1
-        StartTab.LIBRARY -> if (videoMode) VideoHomeDestination.LIBRARY.tabId else 2
+    fun getStartHomeTab(videoMode: Boolean): Int {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return 2
+        return when (readHomeNavigation().startTab) {
+            StartTab.LAST -> getLastHomeTab(videoMode)
+            StartTab.HOME -> 0
+            StartTab.SEARCH -> 1
+            StartTab.LIBRARY -> if (videoMode) VideoHomeDestination.LIBRARY.tabId else 2
+        }
     }
 
     /** Root Home destination restored after Koda is recreated. */
@@ -2839,6 +2848,8 @@ class ThemePreferences(context: Context) {
      * features work normally until the user opts into offline-only use.
      */
     private fun getLocalOnlyModePreference(): Boolean {
+        // The Local Edition has no YouTube at all, so Local only is always on.
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return true
         return prefs.getBoolean(KEY_LOCAL_ONLY_MODE, false)
     }
 
@@ -2853,6 +2864,7 @@ class ThemePreferences(context: Context) {
      * Save local-only preference and update the flow.
      */
     fun setLocalOnlyMode(enabled: Boolean) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         prefs.edit().putBoolean(KEY_LOCAL_ONLY_MODE, enabled).apply()
         _localOnlyMode.value = enabled
     }
@@ -3204,12 +3216,13 @@ class ThemePreferences(context: Context) {
     }
 
     private fun getOnboardingCompletedPreference(): Boolean {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return true
         return prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
     }
 
     fun setOnboardingCompleted(completed: Boolean) {
         prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, completed).apply()
-        _onboardingCompleted.value = completed
+        _onboardingCompleted.value = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION || completed
     }
 }
 

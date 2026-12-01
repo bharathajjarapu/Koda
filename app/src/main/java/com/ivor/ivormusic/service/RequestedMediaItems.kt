@@ -2,8 +2,10 @@ package com.ivor.ivormusic.service
 
 import android.net.Uri
 import android.os.Bundle
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.ivor.ivormusic.util.KLog
@@ -11,6 +13,18 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.withTimeout
+
+internal fun Uri?.isDeviceMediaUri(): Boolean = this?.scheme == "content" || this?.scheme == "file"
+
+internal fun Uri?.forSessionArtwork(): Uri? =
+    takeIf { !com.ivor.ivormusic.BuildConfig.LOCAL_EDITION || it.isDeviceMediaUri() }
+
+internal fun MediaItem.withLocalSessionArtwork(): MediaItem {
+    val artwork = mediaMetadata.artworkUri
+    return if (artwork == artwork.forSessionArtwork()) this else buildUpon()
+        .setMediaMetadata(mediaMetadata.buildUpon().setArtworkUri(null).build())
+        .build()
+}
 
 /**
  * Turns what a controller asks to play into rows the queue can hold.
@@ -26,24 +40,53 @@ internal class RequestedMediaItems(
     private val scope: CoroutineScope,
     private val browseTree: MusicBrowseTree,
 ) {
-    fun resolve(mediaItems: List<MediaItem>): ListenableFuture<MutableList<MediaItem>> {
+    fun resolve(mediaItems: List<MediaItem>): ListenableFuture<MutableList<MediaItem>> =
+        resolve(mediaItems) { rows -> rows.mapTo(mutableListOf()) { it.value } }
+
+    fun resolveWithStartPosition(
+        mediaItems: List<MediaItem>,
+        startIndex: Int,
+        startPositionMs: Long,
+    ): ListenableFuture<MediaItemsWithStartPosition> = resolve(mediaItems) { rows ->
+        if (startIndex == C.INDEX_UNSET || rows.isEmpty()) {
+            MediaItemsWithStartPosition(rows.map { it.value }, startIndex, startPositionMs)
+        } else {
+            val index = rows.indexOfFirst { it.index >= startIndex }.takeIf { it >= 0 } ?: rows.lastIndex
+            val position = if (rows[index].index == startIndex) startPositionMs else C.TIME_UNSET
+            MediaItemsWithStartPosition(rows.map { it.value }, index, position)
+        }
+    }
+
+    private fun <T : Any> resolve(
+        mediaItems: List<MediaItem>,
+        finish: (List<IndexedValue<MediaItem>>) -> T,
+    ): ListenableFuture<T> {
         val needsSearchResolution = mediaItems.any {
             it.mediaId.isBlank() && !it.requestMetadata.searchQuery.isNullOrBlank()
         }
         val needsBrowseLookup = mediaItems.any { it.localConfiguration == null }
-        if (!needsSearchResolution && !needsBrowseLookup) {
-            return Futures.immediateFuture(mediaItems.mapTo(mutableListOf(), ::prepare))
+        val requiresFiltering = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION &&
+            mediaItems.any { !it.localConfiguration?.uri.isDeviceMediaUri() }
+        if (!needsSearchResolution && !needsBrowseLookup && !requiresFiltering) {
+            return Futures.immediateFuture(finish(mediaItems.mapIndexed { index, item ->
+                IndexedValue(index, prepare(item))
+            }))
         }
 
         return scope.future {
             withTimeout(TIMEOUT_MS) {
                 val generation = browseTree.generation
-                val resolved = mutableListOf<MediaItem>()
-                for (item in mediaItems) {
+                val resolved = mutableListOf<IndexedValue<MediaItem>>()
+                for ((index, item) in mediaItems.withIndex()) {
                     val query = item.requestMetadata.searchQuery?.trim()?.takeIf { it.isNotEmpty() }
                     if (item.mediaId.isNotBlank() || query == null) {
                         val song = if (item.localConfiguration == null) browseTree.findSong(item.mediaId) else null
-                        resolved.add(prepare(song?.let(browseTree::toBrowseItem) ?: item))
+                        val row = song?.let(browseTree::toBrowseItem) ?: item
+                        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION ||
+                            row.localConfiguration?.uri.isDeviceMediaUri()
+                        ) {
+                            resolved.add(IndexedValue(index, prepare(row)))
+                        }
                         continue
                     }
                     // Take the best song result for the query. A miss is
@@ -64,13 +107,18 @@ internal class RequestedMediaItems(
                         KLog.w(TAG, "Voice request '$query' matched nothing")
                         continue
                     }
-                    resolved.add(prepare(browseTree.toPlaceholderItem(match, MusicStreamResolver.PLACEHOLDER_PREFIX)))
+                    val row = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                        browseTree.toBrowseItem(match)
+                    } else {
+                        browseTree.toPlaceholderItem(match, MusicStreamResolver.PLACEHOLDER_PREFIX)
+                    }
+                    resolved.add(IndexedValue(index, prepare(row)))
                 }
                 check(generation == browseTree.generation) { "Profile changed during voice or browse playback request" }
                 if (resolved.isEmpty()) {
                     throw IllegalStateException("No results for any requested media item")
                 }
-                resolved
+                finish(resolved)
             }
         }
     }
@@ -86,9 +134,7 @@ internal class RequestedMediaItems(
         // Local songs come with either content:// (MediaStore) or file://
         // (downloaded) URIs that ExoPlayer can play directly — we must NOT
         // overwrite them with a placeholder.
-        val isLocalUri = existingUri != null &&
-            !existingUri.toString().startsWith(MusicStreamResolver.PLACEHOLDER_PREFIX) &&
-            (existingUri.scheme == "content" || existingUri.scheme == "file")
+        val isLocalUri = existingUri.isDeviceMediaUri()
 
         // Fill in what the browse tree already knows, so the row draws at once.
         var meta = item.mediaMetadata
@@ -124,7 +170,7 @@ internal class RequestedMediaItems(
             // Resolution happens through the prefetch and validation paths.
             builder.setUri("${MusicStreamResolver.PLACEHOLDER_PREFIX}${item.mediaId}")
         }
-        return builder.build()
+        return builder.build().withLocalSessionArtwork()
     }
 
     private companion object {

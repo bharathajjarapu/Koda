@@ -304,6 +304,9 @@ fun HomeScreen(
     floatingToolbarState: androidx.compose.material3.FloatingToolbarState =
         androidx.compose.material3.rememberFloatingToolbarState(),
 ) {
+    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
+    val videoMode = videoMode && !localEdition
+    val scanDeviceSongs = localEdition || loadLocalSongs
     val context = androidx.compose.ui.platform.LocalContext.current
     val homePreferences = remember(context) { com.ivor.ivormusic.data.ThemePreferences(context) }
     val localSongs by viewModel.songs.collectAsState()
@@ -311,7 +314,7 @@ fun HomeScreen(
     val isYouTubeConnected by viewModel.isYouTubeConnected.collectAsState()
     
     // Use local songs or YouTube songs (which includes fallback search results if not logged in)
-    val songs = if (loadLocalSongs) localSongs else youtubeSongs
+    val songs = if (scanDeviceSongs) localSongs else youtubeSongs
 
     // Local play history, for the "Jump back in" rail. Free (a file read, no
     // network), and refreshed whenever the Home tab comes back into view so a
@@ -341,12 +344,12 @@ fun HomeScreen(
     )
 
     // Load songs based on setting
-    LaunchedEffect(Unit, loadLocalSongs, excludedFolders, manualScan) {
-        viewModel.checkYouTubeConnection()
-        if (loadLocalSongs) {
+    LaunchedEffect(Unit, scanDeviceSongs, excludedFolders, manualScan) {
+        if (!localEdition) viewModel.checkYouTubeConnection()
+        if (scanDeviceSongs) {
             if (!permissionState.isGranted) {
                 permissionState.launchPermissionRequest()
-            } else {
+            } else if (!localEdition) {
                 viewModel.loadSongs(excludedFolders, manualScan)
             }
         } else {
@@ -355,8 +358,8 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(permissionState.isGranted, loadLocalSongs, excludedFolders, manualScan) {
-        if (permissionState.isGranted && loadLocalSongs) {
+    LaunchedEffect(permissionState.isGranted, scanDeviceSongs, excludedFolders, manualScan) {
+        if (permissionState.isGranted && scanDeviceSongs) {
             viewModel.loadSongs(excludedFolders, manualScan)
         }
     }
@@ -426,7 +429,8 @@ fun HomeScreen(
     // it is clamped as the state is created rather than only corrected by the
     // effect below - otherwise a cold entry composes the hidden tab's content
     // once before the correction lands.
-    var selectedTab by androidx.compose.runtime.saveable.rememberSaveable(videoMode) {
+    val musicTabOrder = if (localEdition) listOf(2, 1) else listOf(0, 1, 2)
+    var savedTab by androidx.compose.runtime.saveable.rememberSaveable(videoMode) {
         // The user's start screen, or the last tab they were on.
         val stored = homePreferences.getStartHomeTab(videoMode)
         val reachable = !videoMode ||
@@ -434,11 +438,13 @@ fun HomeScreen(
         mutableIntStateOf(if (reachable) stored else videoRootTab)
     }
 
-    val rootTab = if (videoMode) videoRootTab else 0
+    val rootTab = if (videoMode) videoRootTab else musicTabOrder.first()
+    fun currentTab() = if (localEdition && savedTab !in musicTabOrder) rootTab else savedTab
+    val selectedTab = currentTab()
     val visualTabOrder = if (videoMode) {
         videoHomeConfiguration.destinationOrder.map(VideoHomeDestination::tabId)
     } else {
-        listOf(0, 1, 2)
+        musicTabOrder
     }
 
     // A destination can be hidden while it is selected (including from the
@@ -446,15 +452,15 @@ fun HomeScreen(
     // Home becomes visible again rather than rendering an unreachable tab.
     LaunchedEffect(videoMode, videoHomeConfiguration) {
         if (videoMode && videoHomeConfiguration.orderedVisibleDestinations.none {
-                it.tabId == selectedTab
+                it.tabId == currentTab()
             }
         ) {
-            selectedTab = videoRootTab
+            savedTab = videoRootTab
         }
     }
 
     LaunchedEffect(selectedTab, videoMode) {
-        homePreferences.setLastHomeTab(videoMode, selectedTab)
+        homePreferences.setLastHomeTab(videoMode, currentTab())
     }
 
     // A tab asked for by something that also had to switch modes, held until the
@@ -474,7 +480,7 @@ fun HomeScreen(
     LaunchedEffect(videoMode, pendingTabRequest) {
         val request = pendingTabRequest ?: return@LaunchedEffect
         if (request.videoMode == videoMode) {
-            selectedTab = request.tab
+            savedTab = request.tab
             pendingTabRequest = null
         }
     }
@@ -486,8 +492,9 @@ fun HomeScreen(
      * Subscriptions feed), so the mode is part of the destination.
      */
     fun goToTab(tab: Int, wantVideoMode: Boolean = false) {
+        if (localEdition && (wantVideoMode || tab !in musicTabOrder)) return
         if (videoMode == wantVideoMode) {
-            selectedTab = tab
+            savedTab = tab
         } else {
             onVideoModeToggle(wantVideoMode)
             pendingTabRequest = TabRequest(tab, wantVideoMode)
@@ -561,19 +568,19 @@ fun HomeScreen(
 
     // Handle back button to return to Home tab if on Search or Library
     BackHandler(enabled = selectedTab != rootTab) {
-        selectedTab = rootTab
+        savedTab = rootTab
     }
 
     // The Subscriptions/History tabs (2/3) only exist in video mode
     LaunchedEffect(videoMode) {
-        if (!videoMode && selectedTab > 2) selectedTab = 0
+        if (!videoMode && currentTab() > 2) savedTab = 0
     }
 
     // Re-read the history when Home becomes the active tab. Playback writes an
     // entry only after 15s, so coming back from the player is exactly when the
     // rail has something new to show.
     LaunchedEffect(selectedTab, videoMode) {
-        if (selectedTab == 0 && !videoMode) viewModel.refreshRecentlyPlayed()
+        if (currentTab() == 0 && !videoMode) viewModel.refreshRecentlyPlayed()
     }
 
     // Auth Dialog State
@@ -618,7 +625,7 @@ fun HomeScreen(
     // then belongs to the other mode.
     var libraryReturnTab by remember { mutableStateOf<Int?>(null) }
     fun noteLibraryReturn() {
-        libraryReturnTab = if (videoMode) null else selectedTab.takeIf { it != 2 }
+        libraryReturnTab = if (videoMode) null else currentTab().takeIf { it != 2 }
     }
 
     // The album counterpart, from the player's overflow menu. A name rather
@@ -673,7 +680,7 @@ fun HomeScreen(
     // consumes the request, so all this has to do is get to the music Library.
     val pendingSpotifyImport by viewModel.pendingSpotifyImport.collectAsState()
     LaunchedEffect(pendingSpotifyImport) {
-        if (pendingSpotifyImport != null) goToTab(2)
+        if (!localEdition && pendingSpotifyImport != null) goToTab(2)
     }
     val pendingVideoPlaylistPage by viewModel.pendingVideoPlaylistPage.collectAsState()
     LaunchedEffect(pendingVideoPlaylistPage) {
@@ -1007,15 +1014,16 @@ fun HomeScreen(
     val gestureTabIds = if (videoMode) {
         videoHomeConfiguration.orderedVisibleDestinations.map { it.tabId }
     } else {
-        listOf(0, 1, 2)
+        musicTabOrder
     }
     val flickToTab: (towardNext: Boolean) -> Unit = { towardNext ->
-        val index = gestureTabIds.indexOf(selectedTab)
+        val tab = currentTab()
+        val index = gestureTabIds.indexOf(tab)
         val target = if (towardNext) gestureTabIds.getOrNull(index + 1)
         else gestureTabIds.getOrNull(index - 1)
-        if (target != null && target != selectedTab) {
+        if (target != null && target != tab) {
             gestureHaptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-            selectedTab = target
+            savedTab = target
         }
     }
     val currentFlickToTab by rememberUpdatedState(flickToTab)
@@ -1113,7 +1121,7 @@ fun HomeScreen(
             }
     ) {
         // Main content
-        if (!loadLocalSongs || permissionState.isGranted) {
+        if (localEdition || !scanDeviceSongs || permissionState.isGranted) {
             androidx.compose.animation.AnimatedContent(
                 modifier = Modifier.padding(start = contentStartInset, end = pageEndInset),
                 // Keyed on the mode as well as the tab so the spec below can
@@ -1294,18 +1302,18 @@ fun HomeScreen(
                                                 onPlaylistClick = { playlist ->
                                                     noteLibraryReturn()
                                                     viewedPlaylistFromHome = playlist
-                                                    selectedTab = 2
+                                                    savedTab = 2
                                                 },
                                                 onOpenLiked = {
                                                     noteLibraryReturn()
                                                     viewedPlaylistFromHome = com.ivor.ivormusic.data.PlaylistDisplayItem(
                                                         context.getString(R.string.liked_songs), "LM", "You", spotlightLiked.size, null
                                                     )
-                                                    selectedTab = 2
+                                                    savedTab = 2
                                                 },
                                                 onShowAllInLibrary = {
                                                     noteLibraryReturn()
-                                                    selectedTab = 2
+                                                    savedTab = 2
                                                 },
                                                 onSpinClick = { source ->
                                                     spinSource = source
@@ -1350,7 +1358,7 @@ fun HomeScreen(
                                                     viewedPlaylistFromHome = com.ivor.ivormusic.data.PlaylistDisplayItem(
                                                         context.getString(R.string.liked_songs), "LM", "You", classicLiked.size, null
                                                     )
-                                                    selectedTab = 2
+                                                    savedTab = 2
                                                 },
                                                 topArtists = classicTopArtists,
                                                 artistPhotos = classicArtistPhotos,
@@ -1368,7 +1376,7 @@ fun HomeScreen(
                                                     if (album.source == com.ivor.ivormusic.data.SongSource.LOCAL) {
                                                         noteLibraryReturn()
                                                         viewedAlbumFromPlayer = album.title
-                                                        selectedTab = 2
+                                                        savedTab = 2
                                                         return@YourMixContent
                                                     }
                                                     scope.launch {
@@ -1376,11 +1384,11 @@ fun HomeScreen(
                                                         // The resolve can take a network round
                                                         // trip; if the user has moved on, a late
                                                         // jump to Library would yank them away.
-                                                        if (selectedTab != 0 || videoMode) return@launch
+                                                        if (currentTab() != 0 || videoMode) return@launch
                                                         if (page != null) {
                                                             noteLibraryReturn()
                                                             viewedPlaylistFromHome = page
-                                                            selectedTab = 2
+                                                            savedTab = 2
                                                         } else {
                                                             val queue = viewModel.recentAlbumQueue(album)
                                                             if (queue.isNotEmpty()) {
@@ -1398,7 +1406,7 @@ fun HomeScreen(
                                                 onPlaylistClick = { playlist ->
                                                     noteLibraryReturn()
                                                     viewedPlaylistFromHome = playlist
-                                                    selectedTab = 2
+                                                    savedTab = 2
                                                 },
                                                 onRecentClick = { song ->
                                                     // Resume from the history rail: the
@@ -1412,7 +1420,7 @@ fun HomeScreen(
                                                     showPlayerSheet = true
                                                 },
                                                 hiddenSections = homeNavigation.hiddenHomeSections,
-                                                onShowAllInLibrary = { selectedTab = 2 },
+                                                onShowAllInLibrary = { savedTab = 2 },
                                                 onSpinClick = {
                                                     spinSource = SpinSource.Mix
                                                     spinOpen = true
@@ -1511,7 +1519,7 @@ fun HomeScreen(
                         viewModel = viewModel,
                         isDarkMode = isDarkMode,
                         videoMode = videoMode,
-                        localOnly = localOnly,
+                        localOnly = localEdition || localOnly,
                         requestInitialFocus = homeNavigation.searchOpensKeyboard &&
                             !hasExpandedVideoPlayer && !showPlayerSheet,
                         listState = if (videoMode) videoSearchScrollState else musicSearchScrollState
@@ -1538,7 +1546,7 @@ fun HomeScreen(
                         } else {
                             LibraryContent(
                                 songs = songs,
-                                isLocalLibrary = loadLocalSongs,
+                                isLocalLibrary = scanDeviceSongs,
                                 onDownloadsClick = onNavigateToDownloads,
                                 onSongClick = { song: Song ->
                                     // Pass all songs to enable Next/Previous navigation
@@ -1569,7 +1577,7 @@ fun HomeScreen(
                                 onReturnToCaller = {
                                     // The tab slide reads as going back; the
                                     // player keeps whatever state it was in.
-                                    libraryReturnTab?.let { selectedTab = it }
+                                    libraryReturnTab?.let { savedTab = it }
                                     libraryReturnTab = null
                                 },
                                 initialPlaylist = viewedPlaylistFromHome,
@@ -1577,6 +1585,19 @@ fun HomeScreen(
                                 initialAlbum = viewedAlbumFromPlayer,
                                 onInitialAlbumConsumed = { viewedAlbumFromPlayer = null },
                                 onStatsClick = onNavigateToStats,
+                                onNavigateToSettings = onNavigateToSettings,
+                                onRequestAudioPermission = if (localEdition && !permissionState.isGranted) {
+                                    {
+                                        if (permissionState.shouldShowRationale) {
+                                            permissionState.launchPermissionRequest()
+                                        } else {
+                                            context.startActivity(android.content.Intent(
+                                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                android.net.Uri.fromParts("package", context.packageName, null)
+                                            ))
+                                        }
+                                    }
+                                } else null,
                                 onOpenChannel = onOpenChannel,
                                 onSongLongPress = { song -> songOptionsTarget = song },
                                 onEnqueueSong = { song, playNext ->
@@ -1783,16 +1804,16 @@ fun HomeScreen(
             Triple(0, stringResource(R.string.tab_home), Pair(Icons.Rounded.Home, Icons.Outlined.Home)),
             Triple(1, stringResource(R.string.tab_search), Pair(Icons.Filled.Search, Icons.Outlined.Search)),
             Triple(2, stringResource(R.string.tab_library), Pair(Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic))
-        )
+        ).let { tabs -> musicTabOrder.map { id -> tabs.first { it.first == id } } }
         val selectNavTab: (Int) -> Unit = { index ->
-            if (selectedTab == index) {
+            if (currentTab() == index) {
                 if (currentTabScrollState.canScrollBackward) {
                     navBarHaptics.performHapticFeedback(HapticFeedbackType.ContextClick)
                     scope.launch { currentTabScrollState.scrollToTop() }
                 }
             } else {
                 navBarHaptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                selectedTab = index
+                savedTab = index
             }
         }
         // Slide a thumb along the bar to pick a tab; the highlight follows the
@@ -1802,9 +1823,9 @@ fun HomeScreen(
             tabIds = navTabs.map { it.first },
             onHoverChange = { navBarHaptics.performHapticFeedback(HapticFeedbackType.SegmentTick) },
             onCommit = { target ->
-                if (target != selectedTab) {
+                if (target != currentTab()) {
                     navBarHaptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-                    selectedTab = target
+                    savedTab = target
                 }
             }
         )
@@ -2137,7 +2158,7 @@ fun HomeScreen(
         // rather than on a route because the switcher sheet it hands to
         // lives in this composable.
         androidx.compose.animation.AnimatedVisibility(
-            visible = showProfileScreen,
+            visible = !localEdition && showProfileScreen,
             enter = androidx.compose.animation.fadeIn() +
                 androidx.compose.animation.slideInVertically(
                     animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()
@@ -2194,10 +2215,10 @@ fun HomeScreen(
             // device was not recommended by anything, so "stop recommending
             // it" would be a control with nothing to act on - and the local
             // library is deliberately never filtered by this store.
-            onNotInterested = if (song.source == com.ivor.ivormusic.data.SongSource.YOUTUBE) {
+            onNotInterested = if (!localEdition && song.source == com.ivor.ivormusic.data.SongSource.YOUTUBE) {
                 { viewModel.hideSong(song) }
             } else null,
-            onBlockArtist = if (song.source == com.ivor.ivormusic.data.SongSource.YOUTUBE) {
+            onBlockArtist = if (!localEdition && song.source == com.ivor.ivormusic.data.SongSource.YOUTUBE) {
                 { viewModel.blockArtist(song) }
             } else null,
             onSelect = { songSelection.start(song) }
@@ -2219,7 +2240,7 @@ fun HomeScreen(
         )
     }
 
-    if (showAuthDialog) {
+    if (!localEdition && showAuthDialog) {
         com.ivor.ivormusic.ui.auth.YouTubeAuthDialog(
             onDismiss = {
                 showAuthDialog = false
@@ -2250,7 +2271,7 @@ fun HomeScreen(
     // The profile switcher. Replaces the old account sheet, whose "Switch
     // account" logged you out and made you sign in again - with a roster of
     // stored sessions, switching is instant and needs no network at all.
-    if (showAccountSheet) {
+    if (!localEdition && showAccountSheet) {
         com.ivor.ivormusic.ui.account.AccountSwitcherSheet(
             onDismiss = { showAccountSheet = false },
             onAddYouTubeAccount = {
@@ -2632,7 +2653,8 @@ fun TopBarSection(
     val downloadingIds by viewModel.downloadingIds.collectAsState()
     val incognito by com.ivor.ivormusic.data.IncognitoMode.enabled(context).collectAsState()
     val topBarOptions = com.ivor.ivormusic.ui.components.rememberHomeTopBarOptions()
-    val showDownloads = topBarOptions.alwaysShowDownloads || downloadingIds.isNotEmpty()
+    val showDownloads = !com.ivor.ivormusic.BuildConfig.LOCAL_EDITION &&
+        (topBarOptions.alwaysShowDownloads || downloadingIds.isNotEmpty())
 
     // A Box, not a spaced Row: the mode switch sits in the true centre of
     // the bar whatever is either side of it, so it does not shift when the

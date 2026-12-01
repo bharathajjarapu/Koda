@@ -107,6 +107,7 @@ fun SongOptionsSheet(
     /** After a song leaves the music cache, so lists built from it (Ready offline) refresh. */
     onRemovedFromCache: () -> Unit = {},
 ) {
+    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
     var showPlaylists by remember { mutableStateOf(false) }
 
     if (showPlaylists) {
@@ -118,16 +119,18 @@ fun SongOptionsSheet(
     val haptics = com.ivor.ivormusic.util.rememberKodaHaptics()
     val likedIds by viewModel.likedSongIds.collectAsState()
     val isLiked = song.id in likedIds
-    val isDownloaded = remember(song.id) { viewModel.isDownloaded(song.id) }
+    val isDownloaded = remember(song.id) { !localEdition && viewModel.isDownloaded(song.id) }
     // What the music cache holds of a streamed song, for "Remove from cache".
     // Not for a download (its file is elsewhere) or the song playing (its
     // reader holds the cached spans).
     val currentSong by viewModel.currentSong.collectAsState()
     var cachedBytes by remember(song.id) { mutableStateOf(0L) }
     LaunchedEffect(song.id) {
-        if (song.source == SongSource.YOUTUBE) cachedBytes = viewModel.cachedSongBytes(song.id)
+        if (!localEdition && song.source == SongSource.YOUTUBE) {
+            cachedBytes = viewModel.cachedSongBytes(song.id)
+        }
     }
-    val canRemoveFromCache = cachedBytes > 0 && !isDownloaded && currentSong?.id != song.id
+    val canRemoveFromCache = !localEdition && cachedBytes > 0 && !isDownloaded && currentSong?.id != song.id
     val artist = song.artist.takeIf { !isUnknownArtist(it) }
 
     AdaptiveModalSheet(
@@ -232,7 +235,7 @@ fun SongOptionsSheet(
                         enabled = false,
                         onClick = {}
                     )
-                } else if (!viewModel.isLocalOriginal(song)) {
+                } else if (!localEdition && !viewModel.isLocalOriginal(song)) {
                     OptionRowDivider()
                     OptionRow(
                         icon = Icons.Rounded.Download,
@@ -269,7 +272,7 @@ fun SongOptionsSheet(
             var resolvedAlbumId by remember(song.id, song.albumId) { mutableStateOf(song.albumId) }
             var resolvedAlbumTitle by remember(song.id) { mutableStateOf<String?>(null) }
             LaunchedEffect(song.id) {
-                if (song.source == SongSource.YOUTUBE && resolvedAlbumId == null) {
+                if (!localEdition && song.source == SongSource.YOUTUBE && resolvedAlbumId == null) {
                     val ref = viewModel.getSongAlbumRef(song.id)
                     resolvedAlbumId = ref?.albumId
                     resolvedAlbumTitle = ref?.albumTitle
@@ -277,7 +280,7 @@ fun SongOptionsSheet(
             }
             val streamingAlbumTitle = resolvedAlbumTitle
                 ?: song.album.takeIf { !isUnknownAlbum(it) }
-            val goToStreamingAlbum = if (song.source == SongSource.YOUTUBE) {
+            val goToStreamingAlbum = if (!localEdition && song.source == SongSource.YOUTUBE) {
                 val albumId = resolvedAlbumId
                 if (albumId != null && streamingAlbumTitle != null) albumId to streamingAlbumTitle else null
             } else null

@@ -113,7 +113,7 @@ class ChunkedStreamDataSource private constructor(
     }
 
     override fun open(dataSpec: DataSpec): Long {
-        if (!allowNetwork()) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION || !allowNetwork()) {
             throw java.io.IOException("Local only mode is on: network disabled")
         }
         delegate.setRequestProperty(

@@ -312,6 +312,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         likedSongsRepository.likedSongIds  // Manually liked IDs (covers legacy likes without metadata)
     ) { ytLiked, localSongs, manuallyLikedSongs, manuallyLikedIds ->
         val manuallyLikedLocalSongs = localSongs.filter { it.id in manuallyLikedIds }
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@combine manuallyLikedLocalSongs
         (manuallyLikedSongs + ytLiked + manuallyLikedLocalSongs).distinctBy { it.id }
     }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -358,7 +359,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         savedPlaylistsRepository.savedPlaylists,
         hiddenPlaylistsRepository.hiddenPlaylists
     ) { ytPlaylists, localPlaylists, savedPlaylists, hidden ->
-        val localItems = localPlaylists.map { it.toDisplayItem() }
+        val localItems = localPlaylists.map { playlist ->
+            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                playlist.copy(songs = playlist.songs.filter { it.source == SongSource.LOCAL }).toDisplayItem()
+            } else playlist.toDisplayItem()
+        }
         // A playlist kept locally that also turns up in the account's own
         // library would otherwise appear twice in the grid.
         val accountIds = ytPlaylists.map { it.id }.toSet()
@@ -370,7 +375,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         // a filter over the fetch, never a write into it, so un-hiding brings
         // the playlist straight back without a refetch.
         val hiddenIds = hidden.map { it.playlistId }.toSet()
-        (localItems + savedItems + ytPlaylists).filterNot { it.id in hiddenIds }
+        val items = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) localItems else localItems + savedItems + ytPlaylists
+        items.filterNot { it.id in hiddenIds }
     }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), emptyList())
 
     // musicModePlaylists is declared below isOnline, which it reads: a
@@ -522,6 +528,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
      * non-empty list and decline.
      */
     fun loadDiscovery(force: Boolean = false) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         if (!force && (_discoverySongs.value.isNotEmpty() || _isDiscoveryLoading.value)) return
         discoveryJob?.cancel()
         discoveryJob = viewModelScope.launch {
@@ -863,6 +870,17 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
      */
     private fun loadArtistPhotos(artists: List<TopArtist>) {
         artistPhotoJob?.cancel()
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            _artistPhotos.value = _artistPhotos.value.filterKeys { name -> artists.any { it.name == name } }
+            artistPhotoJob = viewModelScope.launch {
+                for (artist in artists) {
+                    if (artist.name in _artistPhotos.value) continue
+                    val url = com.ivor.ivormusic.data.ArtistInfoRepository.photoUrl(app, artist.name)
+                    if (url != null) _artistPhotos.value = _artistPhotos.value + (artist.name to url)
+                }
+            }
+            return
+        }
         val known = HashMap<String, String>()
         val missing = mutableListOf<String>()
         for (artist in artists) {
@@ -897,7 +915,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshRecentlyPlayed(limit: Int = 15): kotlinx.coroutines.Job =
         viewModelScope.launch {
-            val history = statsRepository.loadHistory() // newest first
+            val history = statsRepository.loadHistory().let { entries ->
+                if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) entries.filter { it.source == SongSource.LOCAL }
+                else entries
+            }
             _playCounts.value = history.groupingBy { it.songId }.eachCount()
             _recentAlbums.value = recentAlbumsFrom(history)
             val artists = topArtistsFrom(history, System.currentTimeMillis())
@@ -1542,6 +1563,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
      * the same subscriptions and must not restart a potentially large feed.
      */
     private fun observeSubscriptionFeedWarmup() {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         viewModelScope.launch {
             combine(
                 localSubscriptions
@@ -1597,6 +1619,13 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
      * reason - but follows it with a reload rather than leaving the app empty.
      */
     private fun resetForProfileChange() {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            _searchHistory.value = searchHistoryRepository.getHistory()
+            if (playHistoryProfileId != null) loadPlayHistory()
+            refreshStats()
+            refreshRecentlyPlayed()
+            return
+        }
         resetVideoLibraryPagination()
         youtubeRepository.clearSessionScopedInstanceCaches()
         // Signed-in search is personalised, so serving one account's results
@@ -3217,6 +3246,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
      * to nor remembered for the profile switched to.
      */
     fun loadNotifications(force: Boolean = false) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         if (_isNotificationsLoading.value) return
         if (_notifications.value.isNotEmpty() && !force) return
         // A refresh starts the inbox again; an older page still on its way
@@ -3260,6 +3290,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
      * can be asked for again.
      */
     fun loadMoreNotifications() {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         val cursor = notificationsCursor ?: return
         if (_isNotificationsLoading.value || _isNotificationsLoadingMore.value) return
         notificationsMoreJob = viewModelScope.launch {
@@ -3380,7 +3411,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val startedAt = System.currentTimeMillis()
             try {
                 kotlinx.coroutines.coroutineScope {
-                    val loggedIn = sessionManager.isLoggedIn()
+                    val loggedIn = !com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && sessionManager.isLoggedIn()
                     _isYouTubeConnected.value = loggedIn
                     if (loggedIn) {
                         launch {
@@ -3408,7 +3439,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-                if (sessionManager.isLoggedIn()) accountLoadedAtMs = System.currentTimeMillis()
+                if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && sessionManager.isLoggedIn()) {
+                    accountLoadedAtMs = System.currentTimeMillis()
+                }
             } finally {
                 // A refresh that answers at once still shows that it ran.
                 val shown = System.currentTimeMillis() - startedAt
@@ -3448,6 +3481,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkYouTubeConnection(force: Boolean = false) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         if (!force && accountLoadJob?.isActive == true) return
         if (force) accountLoadJob?.cancel()
         accountLoadJob = viewModelScope.launch {
@@ -3506,6 +3540,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadYouTubeRecommendations(force: Boolean = false) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         if (!force &&
             (recommendationsLoadJob?.isActive == true || loadedRecently(recommendationsLoadedAtMs))
         ) return
@@ -3663,6 +3698,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun fetchPlaylistSongs(playlistId: String): List<Song> {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            return if (playlistId == "LM" || playlistId == "VLLM") {
+                val likedIds = likedSongsRepository.getAllLikedSongIds()
+                _songs.value.filter { it.id in likedIds }
+            } else {
+                playlistRepository.userPlaylists.value.firstOrNull { it.id == playlistId }?.songs.orEmpty()
+            }
+        }
         val downloadedPlaylist = downloadRepository.playlistStore.playlists.value.find { it.id == playlistId }
         val offlineSongs = downloadedPlaylist?.offlineSongs(downloadRepository.downloadedSongs.value).orEmpty()
         if (downloadedPlaylist != null &&
@@ -3892,10 +3935,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refresh(excludedFolders: Set<String> = emptySet(), manualScan: Boolean = false) {
+        val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
         viewModelScope.launch {
             _isLoading.value = true
             try {
-                _isYouTubeConnected.value = sessionManager.isLoggedIn()
+                _isYouTubeConnected.value = !localEdition && sessionManager.isLoggedIn()
                 if (_isYouTubeConnected.value) {
                     // Fetch account info and avatar sync
                     youtubeRepository.fetchAccountInfo()
@@ -3913,7 +3957,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     _likedSongs.value = youtubeRepository.getLikedMusic()
                     _youtubePlaylists.value = youtubeRepository.getUserPlaylists()
                     accountLoadedAtMs = System.currentTimeMillis()
-                } else if (_youtubeSongs.value.isNotEmpty()) {
+                } else if (!localEdition && _youtubeSongs.value.isNotEmpty()) {
                     // Logged-out YouTube mode: refresh the taste-based feed too.
                     // (Gated on a non-empty feed so local-only users don't pay
                     // for network searches on every pull-to-refresh.)
@@ -4915,6 +4959,19 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     suspend fun buildPlaylistSeedProfile(): PlaylistSeedProfile {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            val deviceSongs = _songs.value.associateBy { it.id }
+            val recentSongs = statsRepository.loadHistory().asSequence()
+                .filter { it.source == SongSource.LOCAL }
+                .mapNotNull { deviceSongs[it.songId] }
+                .distinctBy { it.id }
+                .toList()
+            return PlaylistSeedProfile(
+                favorites = recentSongs.take(20),
+                topArtists = recentSongs.map { it.artist }.distinct().take(4),
+                recentSearches = searchHistoryRepository.getHistory().take(3)
+            )
+        }
         val profile = recommendationEngine.buildTasteProfile()
         return PlaylistSeedProfile(
             favorites = profile.topSongs.map { entry ->
@@ -5047,7 +5104,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshStats() {
         viewModelScope.launch {
-            _globalStats.value = statsRepository.getGlobalStats()
+            val stats = statsRepository.getGlobalStats()
+            _globalStats.value = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                stats.copy(topSongs = stats.topSongs.filter { it.source == SongSource.LOCAL })
+            } else stats
             _dailyPlays.value = statsRepository.getDailyPlays()
         }
     }
@@ -5060,7 +5120,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _playHistory =
         MutableStateFlow<List<com.ivor.ivormusic.data.PlayHistoryEntry>>(emptyList())
     val playHistory: StateFlow<List<com.ivor.ivormusic.data.PlayHistoryEntry>> =
-        _playHistory.asStateFlow()
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            _playHistory.map { entries -> entries.filter { it.source == SongSource.LOCAL } }
+                .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5000), emptyList())
+        } else _playHistory.asStateFlow()
 
     private val _isPlayHistoryLoading = MutableStateFlow(false)
     val isPlayHistoryLoading: StateFlow<Boolean> = _isPlayHistoryLoading.asStateFlow()

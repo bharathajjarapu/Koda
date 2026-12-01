@@ -54,6 +54,8 @@ data class Song(
     // on "Calvin Harris, Dua Lipa" can open either page rather than a search
     // for the joined name. Empty for device files and older saved rows.
     val artistCredits: List<ArtistCredit> = emptyList(),
+    val albumArtist: String = "",
+    val genre: String = "",
 ) {
     val highResThumbnailUrl: String?
         get() = thumbnailUrl?.let { url ->

@@ -16,6 +16,7 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -67,6 +68,7 @@ import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 @UnstableApi
@@ -435,7 +437,9 @@ class MusicService : MediaLibraryService() {
         // session doesn't pay for the mint on its critical path. Music-first
         // sessions (and Android Auto) never construct VideoPlayerViewModel,
         // which was the only other place that prefetched it.
-        resolveScope.launch { youtubeRepository.prefetchVisitorData() }
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            resolveScope.launch { youtubeRepository.prefetchVisitorData() }
+        }
         resolveScope.launch { audioProfileStore.warm() }
 
         // 7. React to the user switching profile.
@@ -482,7 +486,9 @@ class MusicService : MediaLibraryService() {
                         }
                     }.onFailure { KLog.w(TAG, "notifyChildrenChanged after profile switch failed", it) }
 
-                    resolveScope.launch { youtubeRepository.prefetchVisitorData() }
+                    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                        resolveScope.launch { youtubeRepository.prefetchVisitorData() }
+                    }
 
                     // Listening history is per profile, and a fresh-first
                     // shuffle plays last what this profile heard recently.
@@ -646,11 +652,15 @@ class MusicService : MediaLibraryService() {
         // picks the UA per request.
         val defaultDataSourceFactory = DefaultDataSource.Factory(this, CacheManager.createPerClientHttpFactory(this))
         // Null when cache init failed — playback then always goes direct.
-        val cacheDataSourceFactory = CacheManager.createCacheDataSourceFactory(this, null)
+        val cacheDataSourceFactory = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            null
+        } else {
+            CacheManager.createCacheDataSourceFactory(this, null)
+        }
         this.cacheDataSourceFactory = cacheDataSourceFactory
         val readOnlyCacheFactory = CacheManager.createCacheDataSourceFactory(this, writeEnabled = false)
 
-        val smartDataSourceFactory = DataSource.Factory {
+        val smartDataSourceFactory = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) deviceDataSourceFactory() else DataSource.Factory {
             val defaultSource = defaultDataSourceFactory.createDataSource()
             val cacheSource = cacheDataSourceFactory?.createDataSource()
             val readOnlyCacheSource = readOnlyCacheFactory?.createDataSource()
@@ -785,6 +795,19 @@ class MusicService : MediaLibraryService() {
         }
     }
 
+    private fun deviceDataSourceFactory(): DataSource.Factory {
+        val factory = DefaultDataSource.Factory(this)
+        return DataSource.Factory {
+            val local = factory.createDataSource()
+            object : DataSource by local {
+                override fun open(dataSpec: DataSpec): Long {
+                    if (!dataSpec.uri.isDeviceMediaUri()) throw IOException("Only device files are supported in Koda Local")
+                    return local.open(dataSpec)
+                }
+            }
+        }
+    }
+
     private fun initializeSession() {
         val sessionIntent = packageManager.getLaunchIntentForPackage(packageName).let {
             val intent = it ?: Intent(this, MainActivity::class.java)
@@ -801,6 +824,15 @@ class MusicService : MediaLibraryService() {
         mediaLibrarySession = MediaLibrarySession.Builder(this, engine.active, LibrarySessionCallback())
             .setSessionActivity(sessionIntent)
             .setPeriodicPositionUpdateEnabled(false)
+            .apply {
+                if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                    val bitmapLoader = DataSourceBitmapLoader.Builder(this@MusicService)
+                        .setDataSourceFactory(deviceDataSourceFactory())
+                        .setMaximumOutputDimension(MediaSession.getBitmapDimensionLimit(this@MusicService) * 2 - 1)
+                        .build()
+                    setBitmapLoader(bitmapLoader)
+                }
+            }
             .build()
         refreshMediaButtons()
         // A like from the app's own heart has to reach the notification's.
@@ -1319,7 +1351,7 @@ class MusicService : MediaLibraryService() {
         // Up to three full resolutions for songs not yet reached, each of which
         // the bot check would refuse the same way. The song the user is on
         // still resolves through validateAndPlayCurrentItem.
-        if (YouTubeRepository.isBotCheckVerdictActive()) return
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && YouTubeRepository.isBotCheckVerdictActive()) return
         val currentIndex = player.currentMediaItemIndex
         if (currentIndex == C.INDEX_UNSET) return
 
@@ -1340,6 +1372,10 @@ class MusicService : MediaLibraryService() {
         targetIndices.take(PREFETCH_AHEAD_COUNT).forEachIndexed { offset, targetIndex ->
             val item = player.getMediaItemAt(targetIndex)
             val uri = item.localConfiguration?.uri
+            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                if (uri.isDeviceMediaUri()) autoMixProfiling.profile(item)
+                return@forEachIndexed
+            }
 
             if (isPlaceholder(uri)) {
                 // Resolution is shared by song; applying and warming belong
@@ -1420,11 +1456,26 @@ class MusicService : MediaLibraryService() {
         if (saved == null) {
             val lastSong = themePreferences.getLastPlayedSong() ?: return null
             val item = MusicQueueItem(song = lastSong).toPlaybackMediaItem()
-            return MediaSession.MediaItemsWithStartPosition(listOf(item), 0, 0L) to null
+            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && !item.localConfiguration?.uri.isDeviceMediaUri()) {
+                return null
+            }
+            return MediaSession.MediaItemsWithStartPosition(listOf(item.withLocalSessionArtwork()), 0, 0L) to null
         }
         val order = saved.playOrder.toIntArray().takeIf { it.isNotEmpty() && themePreferences.isPlaybackShuffleEnabled() }
         val rows = if (order != null) saved.queue.arrangedBy(order) else saved.queue
         val startIndex = order?.indexOf(saved.currentIndex)?.takeIf { it >= 0 } ?: saved.currentIndex
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            val localRows = rows.map(MusicQueueItem::toPlaybackMediaItem)
+                .withIndex()
+                .filter { it.value.localConfiguration?.uri.isDeviceMediaUri() }
+            if (localRows.isEmpty()) return null
+            val localIndex = localRows.indexOfFirst { it.index >= startIndex }.takeIf { it >= 0 } ?: localRows.lastIndex
+            val position = if (localRows[localIndex].index == startIndex) saved.positionMs else 0L
+            val localItems = localRows.map { it.value.withLocalSessionArtwork() }
+            val survivingIds = localRows.mapTo(hashSetOf()) { rows[it.index].id }
+            val unshuffledIds = order?.let { saved.queue.map(MusicQueueItem::id).filter(survivingIds::contains) }
+            return MediaSession.MediaItemsWithStartPosition(localItems, localIndex, position) to unshuffledIds
+        }
         return MediaSession.MediaItemsWithStartPosition(
             rows.map { it.toPlaybackMediaItem() },
             startIndex,
@@ -1618,6 +1669,19 @@ class MusicService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>
         ): ListenableFuture<MutableList<MediaItem>> = requestedItems.resolve(mediaItems)
+
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
+            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                requestedItems.resolveWithStartPosition(mediaItems, startIndex, startPositionMs)
+            } else {
+                super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+            }
 
         // --- Browsing Logic (Android Auto / Media Browser): see MusicBrowseTree ---
 

@@ -223,10 +223,20 @@ fun LibraryContent(
      * their own states, since each is a different list and sharing one would
      * restore another list's index.
      */
-    allSongsListState: LazyListState = rememberLazyListState()
+    allSongsListState: LazyListState = rememberLazyListState(),
+    onNavigateToSettings: () -> Unit = {},
+    onRequestAudioPermission: (() -> Unit)? = null
 ) {
-    // Navigation State
     var currentRoute by rememberSaveable { mutableStateOf(LibraryRoute.Main) }
+    LaunchedEffect(Unit) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            // The other routes are disabled or need arguments that are not saved.
+            when (currentRoute) {
+                LibraryRoute.Main, LibraryRoute.Stats, LibraryRoute.History, LibraryRoute.CreatePlaylist -> Unit
+                else -> currentRoute = LibraryRoute.Main
+            }
+        }
+    }
 
     // Cached-in-full songs. Re-read whenever the tab comes back to its root,
     // because the cache changes as a side effect of listening: songs arrive by
@@ -234,7 +244,9 @@ fun LibraryContent(
     // first composition would be stale by the time anyone looked at it again.
     val readyOffline by viewModel.readyOffline.collectAsState()
     LaunchedEffect(currentRoute) {
-        if (currentRoute == LibraryRoute.Main) viewModel.refreshReadyOffline()
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && currentRoute == LibraryRoute.Main) {
+            viewModel.refreshReadyOffline()
+        }
     }
 
     // Arguments for routes
@@ -375,6 +387,7 @@ fun LibraryContent(
     var spotifyImportLink by remember { mutableStateOf<String?>(null) }
     val pendingSpotifyImport by viewModel.pendingSpotifyImport.collectAsState()
     LaunchedEffect(pendingSpotifyImport) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@LaunchedEffect
         pendingSpotifyImport?.let { link ->
             spotifyImportLink = link
             startFresh()
@@ -474,7 +487,9 @@ fun LibraryContent(
                     currentRoute = LibraryRoute.CreatePlaylist
                 },
                 onSongLongPress = onSongLongPress,
-                allSongsListState = allSongsListState
+                allSongsListState = allSongsListState,
+                onNavigateToSettings = onNavigateToSettings,
+                onRequestAudioPermission = onRequestAudioPermission
             )
     }
 
@@ -500,9 +515,11 @@ fun LibraryContent(
                             ?.takeIf { it.first == playlist.id }?.second.orEmpty(),
                         onSongLongPress = onSongLongPress,
                         onEnqueueSong = onEnqueueSong,
-                        onAddSongsRequest = {
-                            poppingHistory = false
-                            currentRoute = LibraryRoute.ImportSongs
+                        onAddSongsRequest = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) null else {
+                            {
+                                poppingHistory = false
+                                currentRoute = LibraryRoute.ImportSongs
+                            }
                         },
                         onSearchSongsRequest = {
                             poppingHistory = false
@@ -591,7 +608,7 @@ fun LibraryContent(
                     contentPadding = contentPadding
                 )
             }
-            LibraryRoute.ReadyOffline -> {
+            LibraryRoute.ReadyOffline -> if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
                 // Same shape as the Album route: a synthetic playlist item over
                 // preloaded songs, so play-all, shuffle, search and the
                 // long-press options sheet all come for free. The sheet is what
@@ -618,15 +635,17 @@ fun LibraryContent(
                     onAddSongsRequest = null,
                     onSearchSongsRequest = null
                 )
-            }
+            } else Unit
             LibraryRoute.CreatePlaylist -> {
                 PlaylistStudioScreen(
                     viewModel = viewModel,
                     onBack = { back() },
-                    onImportFromSpotify = {
-                        startFresh()
-                        spotifyImportLink = null
-                        currentRoute = LibraryRoute.SpotifyImport
+                    onImportFromSpotify = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) null else {
+                        {
+                            startFresh()
+                            spotifyImportLink = null
+                            currentRoute = LibraryRoute.SpotifyImport
+                        }
                     },
                     onCreated = { created ->
                         // Straight onto the new playlist; back from there goes
@@ -638,7 +657,7 @@ fun LibraryContent(
                     }
                 )
             }
-            LibraryRoute.ImportSongs -> {
+            LibraryRoute.ImportSongs -> if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
                 selectedPlaylist?.let { target ->
                     PlaylistImportScreen(
                         targetPlaylist = target,
@@ -647,8 +666,8 @@ fun LibraryContent(
                         onDone = { back() }
                     )
                 }
-            }
-            LibraryRoute.SpotifyImport -> {
+            } else Unit
+            LibraryRoute.SpotifyImport -> if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
                 SpotifyImportScreen(
                     initialLink = spotifyImportLink,
                     viewModel = viewModel,
@@ -660,7 +679,7 @@ fun LibraryContent(
                         currentRoute = LibraryRoute.Playlist
                     }
                 )
-            }
+            } else Unit
             LibraryRoute.AddSongs -> {
                 selectedPlaylist?.let { target ->
                     val localIds by viewModel.localPlaylistIds.collectAsState()
@@ -1009,8 +1028,11 @@ fun LibraryMainScreen(
      * a New playlist button that does nothing. */
     onCreatePlaylist: () -> Unit,
     onSongLongPress: ((Song) -> Unit)? = null,
-    allSongsListState: LazyListState = rememberLazyListState()
+    allSongsListState: LazyListState = rememberLazyListState(),
+    onNavigateToSettings: () -> Unit = {},
+    onRequestAudioPermission: (() -> Unit)? = null
 ) {
+    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
     val musicModePlaylists by viewModel.musicModePlaylists.collectAsState()
     // Offline, downloaded playlists join the grid even when they are not in
     // the library (playlistsForOffline). Those are neither the user's own nor
@@ -1063,7 +1085,7 @@ fun LibraryMainScreen(
             ?: LibrarySortOption.Title
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(if (localEdition) songs else Unit) {
         viewModel.refreshRecentlyPlayed()
     }
 
@@ -1071,7 +1093,9 @@ fun LibraryMainScreen(
     // feed. Local mode: device songs + downloads. YouTube mode: downloads +
     // liked songs (the `songs` param carries home recommendations there).
     val librarySongs = remember(songs, downloadedSongs, likedSongs, isLocalLibrary) {
-        if (isLocalLibrary) {
+        if (localEdition) {
+            songs
+        } else if (isLocalLibrary) {
             (songs + downloadedSongs).distinctBy { it.id }
         } else {
             (downloadedSongs + likedSongs).distinctBy { it.id }
@@ -1151,6 +1175,21 @@ fun LibraryMainScreen(
                     ) {
                         Icon(Icons.Rounded.Insights, contentDescription = stringResource(R.string.cd_listening_stats), modifier = Modifier.size(24.dp))
                     }
+                    if (localEdition) {
+                        FilledTonalIconButton(
+                            onClick = onNavigateToSettings,
+                            modifier = Modifier.size(56.dp),
+                            shapes = IconButtonDefaults.shapes()
+                        ) {
+                            Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.cd_settings))
+                        }
+                    }
+                }
+            }
+
+            if (localEdition && onRequestAudioPermission != null && selectedTab != LibraryTab.All) {
+                TextButton(onClick = onRequestAudioPermission) {
+                    Text(stringResource(R.string.action_grant_permission))
                 }
             }
 
@@ -1238,7 +1277,7 @@ fun LibraryMainScreen(
                         AllSongsList(
                             songs = sortedSongs,
                             likedSongs = likedSongs,
-                            downloadedSongs = downloadedSongs,
+                            downloadedSongs = if (localEdition) emptyList() else downloadedSongs,
                             recentlyPlayed = recentlyPlayed,
                             playCounts = playCounts,
                             sortOption = sortOption,
@@ -1258,15 +1297,16 @@ fun LibraryMainScreen(
                             onReadyOfflineClick = onReadyOfflineClick,
                             contentPadding = contentPadding,
                             onSongLongPress = onSongLongPress,
-                            listState = allSongsListState
+                            listState = allSongsListState,
+                            onRequestAudioPermission = onRequestAudioPermission
                         )
                     }
                     LibraryTab.Playlists -> {
                         PlaylistsGrid(
-                            playlists = musicModePlaylists,
+                            playlists = if (localEdition) libraryPlaylists else musicModePlaylists,
                             localPlaylistIds = localPlaylistIds,
-                            savedPlaylistIds = savedPlaylistIds,
-                            downloadedOnlyIds = downloadedOnlyPlaylistIds,
+                            savedPlaylistIds = if (localEdition) emptySet() else savedPlaylistIds,
+                            downloadedOnlyIds = if (localEdition) emptySet() else downloadedOnlyPlaylistIds,
                             likedSongs = likedSongs,
                             onPlaylistClick = onNavigateToPlaylist,
                             onRemoveSavedPlaylist = { playlist ->
@@ -1289,16 +1329,19 @@ fun LibraryMainScreen(
                             onLikedSongsClick = {
                                 onNavigateToPlaylist(PlaylistDisplayItem("Liked Songs", "LM", "You", likedSongs.size, null))
                             },
-                            hiddenPlaylists = hiddenPlaylists,
+                            hiddenPlaylists = if (localEdition) {
+                                hiddenPlaylists.filter { it.playlistId in localPlaylistIds }
+                            } else hiddenPlaylists,
                             onHidePlaylist = { playlist -> viewModel.hidePlaylist(playlist) },
                             onUnhidePlaylist = { id -> viewModel.unhidePlaylist(id) },
                             playlistModes = playlistModes,
                             onPlaylistModeChange = viewModel::setPlaylistMode,
                             contentPadding = contentPadding,
                             isLoggedIn = isYouTubeConnected,
-                            importAction = { PlaylistImportButton(viewModel) },
+                            importAction = { if (!localEdition) PlaylistImportButton(viewModel) },
                             onCreatePlaylist = onCreatePlaylist,
-                            fromVideoMode = viewModel.videoPlaylistsForMusic.collectAsState().value,
+                            fromVideoMode = if (localEdition) emptyList()
+                                else viewModel.videoPlaylistsForMusic.collectAsState().value,
                             sort = LibraryPlaylistSort.from(themePreferences.libraryPlaylistSort.collectAsState().value),
                             onSortChange = { themePreferences.setLibraryPlaylistSort(it.name) },
                             customOrder = themePreferences.libraryPlaylistOrder.collectAsState().value,
@@ -1314,7 +1357,8 @@ fun LibraryMainScreen(
                         val tasteProfile by tasteStore.profile.collectAsState()
                         ArtistsGrid(
                             songs = librarySongs,
-                            followed = tasteProfile.artists,
+                            followed = if (localEdition) tasteProfile.artists.filterNot { it.id.startsWith("UC") }
+                                else tasteProfile.artists,
                             onFollowedClick = onNavigateToFollowedArtist,
                             onArtistClick = onNavigateToArtist,
                             contentPadding = contentPadding,
@@ -1369,7 +1413,8 @@ fun AllSongsList(
     onReadyOfflineClick: () -> Unit,
     contentPadding: PaddingValues,
     onSongLongPress: ((Song) -> Unit)? = null,
-    listState: LazyListState = rememberLazyListState()
+    listState: LazyListState = rememberLazyListState(),
+    onRequestAudioPermission: (() -> Unit)? = null
 ) {
     val todayLabel = stringResource(R.string.sc_today)
     val yesterdayLabel = stringResource(R.string.lh_yesterday)
@@ -1548,8 +1593,19 @@ fun AllSongsList(
             item(key = "empty_state") {
                 EmptyLibraryState(
                     icon = Icons.Rounded.MusicNote,
-                    title = stringResource(R.string.library_empty_title),
-                    subtitle = stringResource(R.string.library_empty_subtitle)
+                    title = stringResource(
+                        if (onRequestAudioPermission != null) R.string.permission_required_title
+                        else R.string.library_empty_title
+                    ),
+                    subtitle = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) ""
+                        else stringResource(R.string.library_empty_subtitle),
+                    action = if (onRequestAudioPermission != null) {
+                        {
+                            Button(onClick = onRequestAudioPermission) {
+                                Text(stringResource(R.string.action_grant_permission))
+                            }
+                        }
+                    } else null
                 )
             }
         } else {
@@ -1606,8 +1662,9 @@ private fun LibraryShortcutsCard(
     historyPlayCount: Int,
     onHistoryClick: () -> Unit
 ) {
-    val showReadyOffline =
-        readyOfflineCount > 0 || (readyOfflineHistoryDisabled && readyOfflineUnnamed > 0)
+    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
+    val showReadyOffline = !localEdition &&
+        (readyOfflineCount > 0 || (readyOfflineHistoryDisabled && readyOfflineUnnamed > 0))
     val readyOfflineSubtitle = when {
         readyOfflineCount > 0 -> buildString {
             append(if (readyOfflineCount == 1) "1 song" else "$readyOfflineCount songs")
@@ -1631,19 +1688,21 @@ private fun LibraryShortcutsCard(
             // Always listed, even with nothing finished: Downloads is also where
             // a download in progress is watched and paused, and this row is
             // now the Library's only way there.
-            LibraryShortcutRow(
-                icon = Icons.Rounded.DownloadDone,
-                iconContainerColor = MaterialTheme.colorScheme.secondary,
-                iconContentColor = MaterialTheme.colorScheme.onSecondary,
-                title = stringResource(R.string.fab_downloads),
-                subtitle = if (downloadCount != null) {
-                    "$downloadCount songs available offline"
-                } else {
-                    stringResource(R.string.library_downloads_none)
-                },
-                onClick = onDownloadsClick
-            )
-            var needsDivider = true
+            if (!localEdition) {
+                LibraryShortcutRow(
+                    icon = Icons.Rounded.DownloadDone,
+                    iconContainerColor = MaterialTheme.colorScheme.secondary,
+                    iconContentColor = MaterialTheme.colorScheme.onSecondary,
+                    title = stringResource(R.string.fab_downloads),
+                    subtitle = if (downloadCount != null) {
+                        "$downloadCount songs available offline"
+                    } else {
+                        stringResource(R.string.library_downloads_none)
+                    },
+                    onClick = onDownloadsClick
+                )
+            }
+            var needsDivider = !localEdition
             if (showReadyOffline) {
                 if (needsDivider) LibraryShortcutDivider()
                 LibraryShortcutRow(
@@ -2010,8 +2069,10 @@ fun PlaylistsGrid(
                 onDeleteConfirmed = { onDeletePlaylist(playlist) },
                 onRemoveSaved = { onRemoveSavedPlaylist(playlist) },
                 onHide = { onHidePlaylist(playlist) },
-                modeAction = PlaylistModeAction(playlistModes[playlist.id], PlaylistMode.MUSIC) { mode ->
-                    onPlaylistModeChange(playlist.id, mode)
+                modeAction = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) null else {
+                    PlaylistModeAction(playlistModes[playlist.id], PlaylistMode.MUSIC) { mode ->
+                        onPlaylistModeChange(playlist.id, mode)
+                    }
                 },
                 selected = LocalLibraryOpenItem.current?.playlistId == playlist.id,
                 onClick = { onPlaylistClick(playlist) }
@@ -3752,7 +3813,8 @@ fun PlaylistDetailScreen(
     val isLocalPlaylist = remember(playlist.id, localPlaylistIds, isAlbum) {
         !isAlbum && localPlaylistIds.contains(playlist.id)
     }
-    val isSavedPlaylist = savedPlaylistIds.contains(playlist.id)
+    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
+    val isSavedPlaylist = !localEdition && savedPlaylistIds.contains(playlist.id)
     // A video-mode device playlist opened from the music Library's "From video
     // mode" section: a device list with nothing on YouTube behind it, so it is
     // neither savable nor a YouTube playlist, and it is edited in video mode.
@@ -3766,14 +3828,14 @@ fun PlaylistDetailScreen(
      * playlist behind them to keep at all.
      */
     val canSavePlaylist = remember(playlist.id, userPlaylists, isLocalPlaylist, isSavedPlaylist) {
-        !isLocalPlaylist && !isVideoModePlaylist &&
+        !localEdition && !isLocalPlaylist && !isVideoModePlaylist &&
             playlist.id !in NON_SAVABLE_PLAYLIST_IDS &&
             (isSavedPlaylist || userPlaylists.none { it.id == playlist.id })
     }
     // YouTube playlists can be edited through InnerTube. "LM" (Your Likes) only
     // supports song removal (= removing the like), not rename/delete, and the
     // synthesized Supermix ("RTM") and radio mixes are not editable at all.
-    val isYouTubePlaylist = !isAlbum && !isLocalPlaylist && !isVideoModePlaylist
+    val isYouTubePlaylist = !localEdition && !isAlbum && !isLocalPlaylist && !isVideoModePlaylist
     // Whether the library actually holds this playlist. A "PL" prefix says an
     // id is a real YouTube playlist, not that it is yours: every editing
     // affordance below is a write, and this page is reached from search and
@@ -3802,8 +3864,18 @@ fun PlaylistDetailScreen(
             .orEmpty()
         mutableStateOf(playlistSongRows(initialSongs, trackKeyPrefix))
     }
-    val songs = remember(songRows) { songRows.map { it.song } }
-    val isFetching = remember { mutableStateOf(songs.isEmpty()) }
+    val deviceSongs by viewModel.songs.collectAsState()
+    val visibleRows = remember(songRows, deviceSongs) {
+        if (localEdition) {
+            val deviceById = deviceSongs.associateBy { it.id }
+            songRows.mapNotNull { row ->
+                if (row.song.source != SongSource.LOCAL) null
+                else deviceById[row.song.id]?.let { song -> row.copy(song = song) }
+            }
+        } else songRows
+    }
+    val songs = remember(visibleRows) { visibleRows.map { it.song } }
+    val isFetching = remember { mutableStateOf(preloadedSongs == null || (!localEdition && songs.isEmpty())) }
     var loadAttempted by remember { mutableStateOf(preloadedSongs != null) }
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -3866,17 +3938,23 @@ fun PlaylistDetailScreen(
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("audio/x-mpegurl")
     ) { uri ->
-        if (uri != null) scope.launch { exportDone(viewModel.exportPlaylist(songRows.map { it.song }, uri)) }
+        if (uri != null) scope.launch {
+            val exportSongs = if (localEdition) songs else songRows.map { it.song }
+            exportDone(viewModel.exportPlaylist(exportSongs, uri))
+        }
     }
     val exportCsvLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
-        if (uri != null) scope.launch { exportDone(viewModel.exportPlaylist(songRows.map { it.song }, uri, csv = true)) }
+        if (uri != null) scope.launch {
+            val exportSongs = if (localEdition) songs else songRows.map { it.song }
+            exportDone(viewModel.exportPlaylist(exportSongs, uri, csv = true))
+        }
     }
     var showExportSheet by remember { mutableStateOf(false) }
     if (showExportSheet) {
         PlaylistExportSheet(
-            songCount = songRows.size,
+            songCount = songs.size,
             onPick = { csv ->
                 showExportSheet = false
                 val base = (resolvedPlaylist.name ?: "playlist").replace(Regex("[\\\\/:*?\"<>|]"), "_")
@@ -3901,7 +3979,7 @@ fun PlaylistDetailScreen(
         mutableStateOf(PlaylistTrackSortChoice.decode(swipePrefs.getPlaylistTrackSort(resolvedPlaylist.id)))
     }
     val shownSort = if (isReorderMode || !canSortTracks) PlaylistTrackSortChoice.Default else trackSort
-    val sortedRows = remember(songRows, shownSort) { songRows.sortedForPlaylist(shownSort) { it.song } }
+    val sortedRows = remember(visibleRows, shownSort) { visibleRows.sortedForPlaylist(shownSort) { it.song } }
     val sortedSongs = remember(sortedRows) { sortedRows.map { it.song } }
 
     val filteredRows = remember(sortedRows, searchQuery) {
@@ -3937,7 +4015,8 @@ fun PlaylistDetailScreen(
         }
     }
 
-    LaunchedEffect(resolvedPlaylist.id) {
+    val likedSongs by viewModel.likedSongs.collectAsState()
+    LaunchedEffect(resolvedPlaylist.id, if (localEdition && resolvedPlaylist.id == "LM") likedSongs else Unit) {
         if (preloadedSongs == null) {
             isFetching.value = true
             // Fetched as served, album or not: YouTube already lists an album
@@ -3953,7 +4032,7 @@ fun PlaylistDetailScreen(
     }
 
     LaunchedEffect(resolvedPlaylist.id, isLocalPlaylist, isFetching.value) {
-        if (!isLocalPlaylist || isFetching.value) return@LaunchedEffect
+        if (localEdition || !isLocalPlaylist || isFetching.value) return@LaunchedEffect
         val found = viewModel.backfillLocalPlaylistDurations(resolvedPlaylist.id, songRows.map { it.song })
         if (found.isNotEmpty()) {
             songRows = songRows.map { row ->
@@ -4312,7 +4391,7 @@ fun PlaylistDetailScreen(
                             // bar keeps to the 1-2 visible actions M3E asks for,
                             // and Delete is not a peer of Rename on the page.
                             val hasRename = isLocalPlaylist || canRenameDeleteYouTube
-                            val hasShare = !isLocalPlaylist && !isVideoModePlaylist &&
+                            val hasShare = !localEdition && !isLocalPlaylist && !isVideoModePlaylist &&
                                 resolvedPlaylist.id !in NON_SHAREABLE_PLAYLIST_IDS
                             // Anything that is not already the user's own local
                             // playlist can be copied into one, once its tracks
@@ -4323,7 +4402,8 @@ fun PlaylistDetailScreen(
                             // list loads, so the row waits for it rather than
                             // creating an empty playlist.
                             val canCopyToLocal = !isLocalPlaylist && songs.isNotEmpty()
-                            val radioSeed = songs.firstOrNull { it.source == SongSource.YOUTUBE }
+                            val radioSeed = if (localEdition) null
+                                else songs.firstOrNull { it.source == SongSource.YOUTUBE }
                             if (hasRename || hasShare || canCopyToLocal || radioSeed != null) {
                                 Box {
                                     IconButton(onClick = { showOverflow = true }) {
@@ -4420,7 +4500,7 @@ fun PlaylistDetailScreen(
                                                         scope.launch {
                                                             val ok = viewModel.coverLocalPlaylistFromSongs(
                                                                 resolvedPlaylist.id,
-                                                                songRows.map { it.song }
+                                                                if (localEdition) songs else songRows.map { it.song }
                                                             )
                                                             snackbarHostState.showSnackbar(
                                                                 shareContext.getString(
@@ -4446,7 +4526,7 @@ fun PlaylistDetailScreen(
                                                 )
                                             }
                                         }
-                                        if (isLocalPlaylist && isYouTubeConnected && !isUploading &&
+                                        if (!localEdition && isLocalPlaylist && isYouTubeConnected && !isUploading &&
                                             songs.any { it.source == com.ivor.ivormusic.data.SongSource.YOUTUBE }
                                         ) {
                                             DropdownMenuItem(
@@ -4927,7 +5007,7 @@ fun PlaylistDetailScreen(
                         // Saving keeps a live reference; downloading makes the
                         // loaded snapshot available offline. They stay separate
                         // actions because either can be useful without the other.
-                        if (songs.isNotEmpty()) {
+                        if (!localEdition && songs.isNotEmpty()) {
                             MusicPlaylistDownloadAction(
                                 playlistId = resolvedPlaylist.id,
                                 playlistTitle = resolvedPlaylist.name,
@@ -5021,7 +5101,7 @@ fun PlaylistDetailScreen(
                     )
                 }
 
-                songs.isEmpty() && loadAttempted && !isLocalPlaylist && !isAlbum -> item {
+                !localEdition && songs.isEmpty() && loadAttempted && !isLocalPlaylist && !isAlbum -> item {
                     // A remote playlist that came back empty is more often a
                     // failed fetch than a genuinely empty playlist, so this
                     // state offers the recovery instead of dead-ending.
@@ -5056,7 +5136,9 @@ fun PlaylistDetailScreen(
                         icon = Icons.Rounded.MusicNote,
                         title = stringResource(if (isAlbum) R.string.lib_album_empty else R.string.lib_playlist_empty),
                         subtitle = "Songs you add to this ${if (isAlbum) "album" else "playlist"} will show up here",
-                        action = if (isLocalPlaylist && onAddSongsRequest != null) {
+                        action = if (isLocalPlaylist && localEdition && onSearchSongsRequest != null) {
+                            { Button(onClick = onSearchSongsRequest) { Text(stringResource(R.string.import_title)) } }
+                        } else if (isLocalPlaylist && onAddSongsRequest != null) {
                             {
                                 Button(onClick = onAddSongsRequest) {
                                     Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null, Modifier.size(18.dp))

@@ -234,11 +234,17 @@ fun PlayerSheetContent(
     }
 }
 
-/** The panel's three tabs, in the order YouTube Music has them. Not persisted. */
+/** The panel's tabs in display order. */
 internal enum class ClassicTab(val label: Int, val icon: ImageVector) {
     UpNext(R.string.cl_tab_up_next, Icons.AutoMirrored.Rounded.QueueMusic),
     Lyrics(R.string.cl_tab_lyrics, Icons.Rounded.Lyrics),
     Related(R.string.cl_tab_related, Icons.Rounded.Explore)
+}
+
+private val classicTabs = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+    listOf(ClassicTab.UpNext, ClassicTab.Lyrics)
+} else {
+    ClassicTab.entries
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
@@ -397,28 +403,30 @@ private fun ClassicNowPlaying(
                 )
                 val song = currentSong
                 if (song != null) {
-                    val isLocal = viewModel.isLocalOriginal(song)
-                    val isDownloading = song.id in downloadingIds
-                    val isDownloaded = downloadedSongs.any { it.id == song.id }
-                    Spacer(Modifier.width(8.dp))
-                    FilledTonalIconToggleButton(
-                        checked = isDownloaded || isDownloading || isLocal,
-                        onCheckedChange = { if (!isDownloading && !isLocal) viewModel.toggleDownload(song) },
-                        modifier = Modifier
-                            .size(52.dp)
-                            .captureAs("classic.download", 11) { classicButton(LayoutAction.DOWNLOAD) }
-                    ) {
-                        when {
-                            isLocal -> Icon(Icons.Rounded.Smartphone, contentDescription = stringResource(R.string.cd_local_file))
-                            isDownloading -> CircularWavyProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                color = LocalContentColor.current
-                            )
-                            isDownloaded -> Icon(
-                                Icons.Rounded.CheckCircle,
-                                contentDescription = stringResource(R.string.song_options_downloaded)
-                            )
-                            else -> Icon(Icons.Rounded.Download, contentDescription = stringResource(R.string.song_options_download))
+                    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                        val isLocal = viewModel.isLocalOriginal(song)
+                        val isDownloading = song.id in downloadingIds
+                        val isDownloaded = downloadedSongs.any { it.id == song.id }
+                        Spacer(Modifier.width(8.dp))
+                        FilledTonalIconToggleButton(
+                            checked = isDownloaded || isDownloading || isLocal,
+                            onCheckedChange = { if (!isDownloading && !isLocal) viewModel.toggleDownload(song) },
+                            modifier = Modifier
+                                .size(52.dp)
+                                .captureAs("classic.download", 11) { classicButton(LayoutAction.DOWNLOAD) }
+                        ) {
+                            when {
+                                isLocal -> Icon(Icons.Rounded.Smartphone, contentDescription = stringResource(R.string.cd_local_file))
+                                isDownloading -> CircularWavyProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    color = LocalContentColor.current
+                                )
+                                isDownloaded -> Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = stringResource(R.string.song_options_downloaded)
+                                )
+                                else -> Icon(Icons.Rounded.Download, contentDescription = stringResource(R.string.song_options_download))
+                            }
                         }
                     }
                     Spacer(Modifier.width(8.dp))
@@ -584,7 +592,7 @@ internal fun ClassicPanelEntry(
                     .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
             )
             Row(modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp)) {
-                ClassicTab.entries.forEach { tab ->
+                classicTabs.forEach { tab ->
                     Row(
                         modifier = Modifier
                             .weight(1f)
@@ -722,8 +730,8 @@ private fun ClassicPanel(
                         .height(48.dp),
                     horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
                 ) {
-                    val count = ClassicTab.entries.size
-                    ClassicTab.entries.forEachIndexed { index, entry ->
+                    val count = classicTabs.size
+                    classicTabs.forEachIndexed { index, entry ->
                         ToggleButton(
                             checked = entry == tab,
                             onCheckedChange = { onTabChange(entry) },
@@ -896,7 +904,7 @@ private fun ClassicUpNext(
                 )
             }
         }
-        item(key = "up_next_more") {
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) item(key = "up_next_more") {
             Box(modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
                 FilledTonalButton(onClick = onLoadMore, enabled = !isLoadingMore, shapes = ButtonDefaults.shapes()) {
                     if (isLoadingMore) {
@@ -1347,15 +1355,15 @@ internal class ClassicPanelState(
     val position = Animatable(if (openFlag.value) 1f else 0f)
     var heightPx by mutableFloatStateOf(1f)
 
-    val tab: ClassicTab get() = tabState.value
+    val tab: ClassicTab get() = tabState.value.takeIf { it in classicTabs } ?: ClassicTab.UpNext
     val isOpen: Boolean get() = openFlag.value
 
     fun select(tab: ClassicTab) {
-        tabState.value = tab
+        tabState.value = tab.takeIf { it in classicTabs } ?: ClassicTab.UpNext
     }
 
     fun open(tab: ClassicTab) {
-        tabState.value = tab
+        select(tab)
         openFlag.value = true
     }
 

@@ -153,13 +153,16 @@ fun NowPlayingOptionsSheet(
      */
     onWatchAsVideo: (() -> Unit)? = null,
 ) {
+    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
     var showPlaylists by remember { mutableStateOf(false) }
 
     // The account's playlists are a network read, and seven of the eight styles
     // never asked for them - their picker listed local playlists only. Asking
     // once when the menu opens means the list is ready by the time anyone taps
     // through to it.
-    LaunchedEffect(Unit) { viewModel.loadYouTubePlaylistsForSheet() }
+    if (!localEdition) {
+        LaunchedEffect(Unit) { viewModel.loadYouTubePlaylistsForSheet() }
+    }
 
     if (showPlaylists) {
         // The same palette as the sheet below: the picker is the same flow one
@@ -200,7 +203,7 @@ fun NowPlayingOptionsSheet(
         .takeIf { !isUnknownAlbum(it) }
         ?.takeIf { song.source == SongSource.LOCAL }
     val shareUrl = "https://music.youtube.com/watch?v=${song.id}"
-        .takeIf { song.source == SongSource.YOUTUBE }
+        .takeIf { !localEdition && song.source == SongSource.YOUTUBE }
 
     // A stream's album arrives as a link on some rows and not others. When
     // the song itself carries none, one music /next call names it; device
@@ -208,7 +211,7 @@ fun NowPlayingOptionsSheet(
     var resolvedAlbumId by remember(song.id, song.albumId) { mutableStateOf(song.albumId) }
     var resolvedAlbumTitle by remember(song.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(song.id) {
-        if (song.source == SongSource.YOUTUBE && resolvedAlbumId == null) {
+        if (!localEdition && song.source == SongSource.YOUTUBE && resolvedAlbumId == null) {
             val ref = viewModel.getSongAlbumRef(song.id)
             resolvedAlbumId = ref?.albumId
             resolvedAlbumTitle = ref?.albumTitle
@@ -222,11 +225,11 @@ fun NowPlayingOptionsSheet(
     val goToAlbum = onAlbumClick?.takeIf { album != null }
     val streamingAlbumTitle = resolvedAlbumTitle
         ?: song.album.takeIf { !isUnknownAlbum(it) }
-    val goToStreamingAlbum = if (song.source == SongSource.YOUTUBE) {
+    val goToStreamingAlbum = if (!localEdition && song.source == SongSource.YOUTUBE) {
         val albumId = resolvedAlbumId
         if (albumId != null && streamingAlbumTitle != null) albumId to streamingAlbumTitle else null
     } else null
-    val canBlockArtist = artist != null && song.source == SongSource.YOUTUBE
+    val canBlockArtist = !localEdition && artist != null && song.source == SongSource.YOUTUBE
 
     // **This sheet wears whatever the player behind it wears.** [judgement
     // October 2026, reversing September's] It is composed inside the expanded
@@ -267,16 +270,18 @@ fun NowPlayingOptionsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OptionTile(
-                    icon = Icons.Rounded.Radio,
-                    label = stringResource(R.string.np_tile_radio),
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                        viewModel.playSongRadio(song)
-                        onDismiss()
-                    }
-                )
+                if (!localEdition) {
+                    OptionTile(
+                        icon = Icons.Rounded.Radio,
+                        label = stringResource(R.string.np_tile_radio),
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                            viewModel.playSongRadio(song)
+                            onDismiss()
+                        }
+                    )
+                }
                 OptionTile(
                     icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                     label = stringResource(R.string.np_tile_playlist),
@@ -303,7 +308,7 @@ fun NowPlayingOptionsSheet(
                 // A file already on this device has nothing to download, and
                 // undoing a download belongs on the downloads screen rather
                 // than one tap from the player.
-                if (!isLocalOriginal) {
+                if (!localEdition && !isLocalOriginal) {
                     OptionTile(
                         icon = if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
                         label = when {
@@ -332,8 +337,8 @@ fun NowPlayingOptionsSheet(
             // above it and the fill alone says which row is the loud one.
             // Fewer than four keep their columns and leave the rest empty
             // rather than stretching, which would break the grid.
-            val watchAsVideo = onWatchAsVideo?.takeIf { song.hasWatchableVideo(context) }
-            val canRefreshStream = song.source == SongSource.YOUTUBE
+            val watchAsVideo = onWatchAsVideo?.takeIf { !localEdition && song.hasWatchableVideo(context) }
+            val canRefreshStream = !localEdition && song.source == SongSource.YOUTUBE
             val utilities = buildList<@Composable (Modifier) -> Unit> {
                 // First, because it is the only one here that changes what the
                 // app is doing rather than what it knows.

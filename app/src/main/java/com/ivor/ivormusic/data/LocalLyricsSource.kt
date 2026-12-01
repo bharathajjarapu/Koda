@@ -4,8 +4,18 @@ import com.ivor.ivormusic.util.KLog
 
 import android.content.Context
 import android.net.Uri
+import android.provider.MediaStore
+import android.provider.OpenableColumns
 import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.tag.FieldKey
+import org.jaudiotagger.tag.flac.FlacTag
+import org.jaudiotagger.tag.id3.AbstractID3v2Frame
+import org.jaudiotagger.tag.id3.AbstractID3v2Tag
+import org.jaudiotagger.tag.id3.ID3v22Frames
+import org.jaudiotagger.tag.id3.ID3v24Frames
+import org.jaudiotagger.tag.id3.Id3SupportingTag
+import org.jaudiotagger.tag.id3.framebody.FrameBodySYLT
+import org.jaudiotagger.tag.vorbiscomment.VorbisCommentTag
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -15,10 +25,11 @@ import java.util.LinkedHashMap
 /** Reads lyrics that travel with a local audio file, without using the network. */
 internal class LocalLyricsSource(
     private val sharedSidecarReader: (Song) -> String? = { null },
-    private val sharedEmbeddedLyricsReader: (Song) -> String? = { null },
+    private val sharedEmbeddedLyricsReader: ((Song) -> String?)? = null,
+    private val context: Context? = null,
     // Keep this last: LocalLyricsSource { ... } is the test seam used for
     // ordinary file tags, and Kotlin binds a trailing lambda to the last arg.
-    private val embeddedLyricsReader: (File) -> String? = ::readEmbeddedLyrics
+    private val embeddedLyricsReader: ((File) -> String?)? = null
 ) {
     private class CachedSidecars(val stamp: Long, val files: List<File>)
 
@@ -37,17 +48,22 @@ internal class LocalLyricsSource(
 
     fun find(song: Song): LyricsResult.Success? {
         if (song.source != SongSource.LOCAL) return null
-        val audioFile = song.filePath
+        val storedFile = song.filePath
             ?.takeIf { it.isNotBlank() }
             ?.let(::File)
-
-        if (audioFile != null) {
-            findSidecar(audioFile)?.let { sidecar ->
-                readSidecar(sidecar)?.let(LyricsParser::parse)?.let { parsed ->
-                    return parsed.toResult("Local ${sidecar.extension.uppercase()}")
-                }
-            }
+        val storedAudioFile = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            storedFile?.takeIf(::isReadableFile)
+        } else {
+            storedFile
         }
+        val uriFile = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && storedAudioFile == null) {
+            song.uri?.let(::resolveUriFile)
+        } else {
+            null
+        }
+        val audioFile = storedAudioFile ?: uriFile?.takeIf(::isReadableFile)
+
+        (audioFile ?: uriFile ?: storedFile)?.let(::findSidecar)?.let { return it }
 
         runCatching { sharedSidecarReader(song) }
             .onFailure { KLog.w(TAG, "Could not read downloaded lyric sidecar for ${song.title}", it) }
@@ -57,41 +73,91 @@ internal class LocalLyricsSource(
             ?.let { return it.toResult("Downloaded LRC") }
 
         val embedded = runCatching {
-            if (audioFile != null) embeddedLyricsReader(audioFile)
-            else sharedEmbeddedLyricsReader(song)
+            when {
+                audioFile != null && embeddedLyricsReader != null ->
+                    parseEmbeddedText(embeddedLyricsReader.invoke(audioFile))
+                audioFile != null -> readEmbeddedLyrics(audioFile)
+                sharedEmbeddedLyricsReader != null ->
+                    parseEmbeddedText(sharedEmbeddedLyricsReader.invoke(song))
+                else -> song.uri?.let { readEmbeddedFromUri(it, (uriFile ?: storedFile)?.extension) }
+            }
         }
             .onFailure { KLog.w(TAG, "Could not read embedded lyrics from ${song.title}", it) }
             .getOrNull()
-            ?.takeIf { it.isNotBlank() && it.length <= MAX_EMBEDDED_LYRICS_CHARS }
 
-        return embedded
-            ?.let(LyricsParser::parse)
-            ?.toResult("Embedded lyrics")
+        return embedded?.toResult("Embedded lyrics")
     }
 
-    private fun findSidecar(audioFile: File): File? {
+    private fun findSidecar(audioFile: File): LyricsResult.Success? {
         val parent = audioFile.parentFile ?: return null
         val stem = audioFile.nameWithoutExtension
-
-        // Avoid listing the directory in the common case. Shared storage is
-        // case-insensitive, so on a phone this probe is the whole answer and
-        // costs one stat per extension.
-        SIDECAR_EXTENSIONS.forEach { extension ->
-            File(parent, "$stem.$extension").takeIf(File::isFile)?.let { return it }
+        val candidates by lazy { sidecarsIn(parent) }
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            val sidecar = SIDECAR_EXTENSIONS.firstNotNullOfOrNull { extension ->
+                File(parent, "$stem.$extension").takeIf(File::isFile)
+            } ?: SIDECAR_EXTENSIONS.firstNotNullOfOrNull { extension ->
+                candidates.firstOrNull { candidate ->
+                    candidate.extension.equals(extension, ignoreCase = true) &&
+                        candidate.nameWithoutExtension.equals(stem, ignoreCase = true)
+                }
+            } ?: return null
+            return parseSidecar(sidecar, sidecar.extension)
         }
-
-        // The fallback makes matching case-insensitive for files copied from
-        // case-sensitive hosts, and has to honor the same extension preference
-        // the probe above does: readdir order is arbitrary, so taking the first
-        // candidate would let the filesystem decide whether Track.LRC or
-        // Track.TTML wins.
-        val candidates = sidecarsIn(parent)
-        if (candidates.isEmpty()) return null
-        return SIDECAR_EXTENSIONS.firstNotNullOfOrNull { extension ->
-            candidates.firstOrNull { candidate ->
-                candidate.extension.equals(extension, ignoreCase = true) &&
+        for (extension in SIDECAR_EXTENSIONS) {
+            val exact = File(parent, "$stem.$extension")
+            if (exact.isFile) parseSidecar(exact, extension)?.let { return it }
+            for (candidate in candidates) {
+                if (candidate != exact &&
+                    candidate.extension.equals(extension, ignoreCase = true) &&
                     candidate.nameWithoutExtension.equals(stem, ignoreCase = true)
+                ) {
+                    parseSidecar(candidate, extension)?.let { return it }
+                }
             }
+        }
+        return null
+    }
+
+    private fun parseSidecar(file: File, extension: String): LyricsResult.Success? {
+        val content = readSidecar(file) ?: return null
+        val parsed = if (extension == "txt") LyricsParser.parseUnsyncedText(content)
+        else LyricsParser.parse(content)
+        return parsed?.toResult("Local ${extension.uppercase()}")
+    }
+
+    private fun resolveUriFile(uri: Uri): File? {
+        val path = when {
+            uri.scheme == "file" -> uri.path
+            uri.scheme == "content" && uri.authority == MediaStore.AUTHORITY ->
+                queryColumn(uri, MediaStore.Audio.Media.DATA)
+            else -> null
+        }
+        return path?.takeIf { it.isNotBlank() }?.let(::File)
+    }
+
+    private fun queryColumn(uri: Uri, column: String): String? = runCatching {
+        context?.contentResolver?.query(uri, arrayOf(column), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(it.getColumnIndexOrThrow(column)) else null
+        }
+    }.getOrNull()
+
+    private fun readEmbeddedFromUri(uri: Uri, knownExtension: String?): ParsedLyrics? {
+        val appContext = context ?: return null
+        val extension = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            knownExtension?.takeIf(AUDIO_EXTENSION::matches)
+                ?: queryColumn(uri, OpenableColumns.DISPLAY_NAME)
+                    ?.substringAfterLast('.', missingDelimiterValue = "")
+                    ?.takeIf(AUDIO_EXTENSION::matches)
+        } else null
+        val temp = File.createTempFile("koda_lyrics_", ".${extension ?: "m4a"}", appContext.cacheDir)
+        try {
+            val input = appContext.contentResolver.openInputStream(uri) ?: return null
+            input.use { stream ->
+                temp.outputStream().use { stream.copyTo(it) }
+            }
+            return readEmbeddedLyrics(temp)
+        } finally {
+            temp.delete()
         }
     }
 
@@ -160,14 +226,53 @@ internal class LocalLyricsSource(
         const val MAX_SIDECAR_BYTES = 2L * 1024L * 1024L
         const val MAX_EMBEDDED_LYRICS_CHARS = 2 * 1024 * 1024
         const val MAX_CACHED_DIRECTORIES = 8
-        val SIDECAR_EXTENSIONS = listOf("lrc", "ttml")
+        val SIDECAR_EXTENSIONS = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            listOf("lrc", "ttml", "txt")
+        } else {
+            listOf("lrc", "ttml")
+        }
+        private val AUDIO_EXTENSION = Regex("[A-Za-z0-9]{1,8}")
 
-        fun readEmbeddedLyrics(audioFile: File): String? {
-            if (!audioFile.isFile || !audioFile.canRead()) return null
-            return AudioFileIO.read(audioFile)
-                .tag
-                ?.getFirst(FieldKey.LYRICS)
-                ?.takeIf(String::isNotBlank)
+        private fun isReadableFile(file: File): Boolean = file.isFile && file.canRead()
+
+        private fun parseEmbeddedText(content: String?): ParsedLyrics? =
+            content?.takeIf { it.length <= MAX_EMBEDDED_LYRICS_CHARS }?.let(LyricsParser::parse)
+
+        private fun readEmbeddedLyrics(audioFile: File): ParsedLyrics? {
+            if (!isReadableFile(audioFile)) return null
+            val tag = AudioFileIO.read(audioFile).tag ?: return null
+            if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                return parseEmbeddedText(tag.getFirst(FieldKey.LYRICS))
+            }
+            val id3 = when (tag) {
+                is AbstractID3v2Tag -> tag
+                is Id3SupportingTag -> tag.getID3Tag()
+                else -> null
+            }
+            if (id3 != null) {
+                for (frameId in listOf(ID3v24Frames.FRAME_ID_SYNC_LYRIC, ID3v22Frames.FRAME_ID_V2_SYNC_LYRIC)) {
+                    for (frame in id3.getFields(frameId)) {
+                        val body = (frame as? AbstractID3v2Frame)?.body as? FrameBodySYLT ?: continue
+                        val payload = body.lyrics ?: continue
+                        if (payload.size > MAX_EMBEDDED_LYRICS_CHARS) continue
+                        LyricsParser.decodeSylt(payload, body.textEncoding.toInt(), body.timeStampFormat)
+                            ?.let { return it }
+                    }
+                }
+            }
+
+            val parsed = (id3 ?: tag).getAll(FieldKey.LYRICS).mapNotNull(::parseEmbeddedText)
+            parsed.firstOrNull { it.syncType != LyricsSyncType.PLAIN }?.let { return it }
+            parsed.firstOrNull()?.let { return it }
+
+            val comments = when (tag) {
+                is FlacTag -> tag.vorbisCommentTag
+                is VorbisCommentTag -> tag
+                else -> null
+            }
+            return comments?.getFirst("UNSYNCEDLYRICS")
+                ?.takeIf { it.length <= MAX_EMBEDDED_LYRICS_CHARS }
+                ?.let(LyricsParser::parseUnsyncedText)
         }
 
         /**
@@ -182,20 +287,7 @@ internal class LocalLyricsSource(
                 sharedSidecarReader = { song ->
                     song.lyricsUri?.let { uri -> readContentUri(appContext, uri, MAX_SIDECAR_BYTES) }
                 },
-                sharedEmbeddedLyricsReader = { song ->
-                    song.uri?.let { uri ->
-                        val temp = File.createTempFile("koda_lyrics_", ".m4a", appContext.cacheDir)
-                        try {
-                            val copied = appContext.contentResolver.openInputStream(uri)?.use { input ->
-                                temp.outputStream().use(input::copyTo)
-                                true
-                            } ?: false
-                            if (copied) readEmbeddedLyrics(temp) else null
-                        } finally {
-                            temp.delete()
-                        }
-                    }
-                }
+                context = appContext
             )
         }
 

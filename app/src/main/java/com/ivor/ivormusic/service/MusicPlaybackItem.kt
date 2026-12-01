@@ -108,6 +108,7 @@ internal fun MusicQueueItem.toPlaybackMediaItem(): MediaItem {
         .setTitle(song.title)
         .setArtist(song.artist)
         .setAlbumTitle(song.album.takeIf { it.isNotBlank() })
+        .setLocalSongTags(song)
         .setTrackNumber(song.trackNumber)
         .setDiscNumber(song.discNumber)
         .setReleaseYear(song.releaseYear)
@@ -133,6 +134,13 @@ internal fun MusicQueueItem.toPlaybackMediaItem(): MediaItem {
         builder.setUri("https://placeholder.ivormusic/${song.id}")
     }
     return builder.build()
+}
+
+internal fun MediaMetadata.Builder.setLocalSongTags(song: Song): MediaMetadata.Builder = apply {
+    if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+        setAlbumArtist(song.albumArtist.takeIf(String::isNotBlank))
+        setGenre(song.genre.takeIf(String::isNotBlank))
+    }
 }
 
 /**
@@ -177,6 +185,8 @@ internal fun MediaItem.toQueueSong(): Song? {
             extras?.getStringArray(EXTRA_SONG_ARTIST_NAMES),
             extras?.getStringArray(EXTRA_SONG_ARTIST_IDS),
         ),
+        albumArtist = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) metadata.albumArtist?.toString().orEmpty() else "",
+        genre = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) metadata.genre?.toString().orEmpty() else "",
     )
 }
 

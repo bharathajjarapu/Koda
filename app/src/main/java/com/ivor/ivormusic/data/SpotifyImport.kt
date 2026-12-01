@@ -191,6 +191,7 @@ internal class SpotifyPlaylistSource {
 
     /** Null when the playlist is private, gone, or the page was not readable. */
     suspend fun load(ref: SpotifyRef): SpotifyCollection? = withContext(Dispatchers.IO) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@withContext null
         val request = Request.Builder()
             .url("https://open.spotify.com/embed/${ref.kind}/${ref.id}")
             .header("User-Agent", USER_AGENT)

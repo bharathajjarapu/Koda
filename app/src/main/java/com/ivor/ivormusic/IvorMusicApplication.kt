@@ -3,9 +3,12 @@ package com.ivor.ivormusic
 import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import com.ivor.ivormusic.data.ArtistInfoRepository
 import com.ivor.ivormusic.data.CrashReporter
-import com.ivor.ivormusic.data.LocalVideoThumbnail
+import com.ivor.ivormusic.data.EmbeddedArtworkFetcher
 import com.ivor.ivormusic.data.LocalVideoThumbnailFetcher
+import okhttp3.OkHttpClient
+import java.io.IOException
 
 class IvorMusicApplication : Application(), ImageLoaderFactory {
 
@@ -24,7 +27,7 @@ class IvorMusicApplication : Application(), ImageLoaderFactory {
         // Observes playback state only; it can never affect audio delivery,
         // and every failure stays contained so a missing Discord install
         // cannot reach startup.
-        com.ivor.ivormusic.presence.DiscordPresenceManager.start(this)
+        if (!BuildConfig.LOCAL_EDITION) com.ivor.ivormusic.presence.DiscordPresenceManager.start(this)
     }
 
     /**
@@ -33,16 +36,31 @@ class IvorMusicApplication : Application(), ImageLoaderFactory {
      * resolve to this instance through Context.imageLoader, so they share one
      * memory cache, one disk cache and one connection pool instead of each
      * call site building its own loader.
-     *
-     * The only component added is the device-video frame fetcher, which is
-     * keyed on its own [LocalVideoThumbnail] model and so cannot affect any
-     * other image: every existing request still resolves exactly as it did.
      */
-    override fun newImageLoader(): ImageLoader =
-        ImageLoader.Builder(this)
+    override fun newImageLoader(): ImageLoader {
+        val builder = ImageLoader.Builder(this)
             .components {
                 add(LocalVideoThumbnailFetcher.Factory(this@IvorMusicApplication))
                 add(LocalVideoThumbnailFetcher.ThumbnailKeyer())
+                if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                    add(EmbeddedArtworkFetcher.Factory())
+                    add(EmbeddedArtworkFetcher.ArtworkKeyer())
+                }
             }
-            .build()
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            builder.okHttpClient {
+                OkHttpClient.Builder()
+                    .followRedirects(false)
+                    .addInterceptor { chain ->
+                        val request = chain.request()
+                        if (!request.url.isHttps || request.url.host !in ArtistInfoRepository.ALLOWED_HOSTS) {
+                            throw IOException("Image host is not allowed in Local Edition")
+                        }
+                        chain.proceed(request)
+                    }
+                    .build()
+            }
+        }
+        return builder.build()
+    }
 }

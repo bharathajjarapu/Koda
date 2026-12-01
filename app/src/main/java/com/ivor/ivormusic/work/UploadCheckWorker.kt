@@ -67,6 +67,7 @@ class UploadCheckWorker(
         withContext(RequestPriority.Automatic) { checkUploads() }
 
     private suspend fun checkUploads(): Result {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return Result.success()
         val themePreferences = ThemePreferences(applicationContext)
         // Fresh read: workers run in a process where every ViewModel is long dead.
         if (!themePreferences.getUploadNotificationsEnabled()) {
@@ -261,7 +262,7 @@ class UploadCheckWorker(
         }
 
         fun setEnabled(context: Context, enabled: Boolean) {
-            if (!enabled) {
+            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION || !enabled) {
                 WorkManager.getInstance(context).cancelUniqueWork(UNIQUE_WORK_NAME)
                 return
             }

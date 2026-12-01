@@ -101,7 +101,12 @@ fun UpdateScreen(
     contentPadding: PaddingValues = PaddingValues(),
 ) {
     val repository = remember { UpdateRepository() }
-    var result by remember { mutableStateOf<UpdateResult>(UpdateResult.Checking) }
+    val updatesDisabled = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION || localOnlyMode
+    var result by remember {
+        mutableStateOf<UpdateResult>(
+            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) UpdateResult.LocalOnly else UpdateResult.Checking
+        )
+    }
     var checkRequest by remember { mutableIntStateOf(0) }
 
     // This version's highlights, to read again after the first-launch
@@ -147,8 +152,8 @@ fun UpdateScreen(
     // Local Only is a key rather than an early return: turning it off in
     // another window has to start the check that was refused, and turning it
     // on has to stop showing a release the user can no longer download.
-    LaunchedEffect(checkRequest, localOnlyMode) {
-        if (localOnlyMode) {
+    LaunchedEffect(checkRequest, updatesDisabled) {
+        if (updatesDisabled) {
             result = UpdateResult.LocalOnly
             return@LaunchedEffect
         }
@@ -191,7 +196,7 @@ fun UpdateScreen(
             actions = {
                 IconButton(
                     onClick = { checkRequest++ },
-                    enabled = result !is UpdateResult.Checking && !localOnlyMode,
+                    enabled = result !is UpdateResult.Checking && !updatesDisabled,
                     shapes = IconButtonDefaults.shapes(),
                 ) {
                     Icon(
@@ -232,7 +237,7 @@ fun UpdateScreen(
             // Debug builds never run the launch check, so this is the only
             // way to see the dialog without publishing a release. Not
             // translated: it does not exist in a release build.
-            if (BuildConfig.DEBUG) {
+            if (BuildConfig.DEBUG && !com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
                 item {
                     OutlinedButton(
                         onClick = { previewUpdatePrompt = true },

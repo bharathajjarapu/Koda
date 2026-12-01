@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit
 class ReturnDislikeRepository {
 
     suspend fun getDislikes(videoId: String): Long? = withContext(Dispatchers.IO) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@withContext null
         if (videoId.length != 11) return@withContext null
         synchronized(cache) { cache[videoId] }?.let { return@withContext it }
         try {

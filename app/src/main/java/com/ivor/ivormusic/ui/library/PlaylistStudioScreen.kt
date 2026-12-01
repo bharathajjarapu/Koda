@@ -147,6 +147,9 @@ fun PlaylistStudioScreen(
     // playlist only at create.
     var customCoverUri by rememberSaveable { mutableStateOf<String?>(null) }
 
+    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
+    val deviceSongs by viewModel.songs.collectAsState()
+    val localSeedSongs = if (localEdition) deviceSongs else emptyList()
     var seedProfile by remember { mutableStateOf<HomeViewModel.PlaylistSeedProfile?>(null) }
     var activeChip by remember { mutableStateOf<StudioSeedChip?>(null) }
     var chipSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
@@ -176,7 +179,7 @@ fun PlaylistStudioScreen(
         if (uri != null) customCoverUri = uri.toString()
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(localSeedSongs) {
         seedProfile = viewModel.buildPlaylistSeedProfile()
     }
 
@@ -195,9 +198,23 @@ fun PlaylistStudioScreen(
     // Load the picked chip's songs. Keyed on the attempt counter as well so
     // the failure state's retry re-runs it; switching chips cancels the
     // in-flight load with the effect.
-    LaunchedEffect(activeChip, chipAttempt) {
+    LaunchedEffect(activeChip, chipAttempt, localSeedSongs, if (localEdition) seedProfile else null) {
         val chip = activeChip ?: return@LaunchedEffect
         chipFailed = false
+        if (localEdition) {
+            chipSongs = when (chip.kind) {
+                StudioSeedKind.DEVICE -> localSeedSongs
+                StudioSeedKind.FAVORITES -> seedProfile?.favorites.orEmpty()
+                StudioSeedKind.ARTIST -> localSeedSongs.filter { it.artist.equals(chip.query, ignoreCase = true) }
+                StudioSeedKind.SEARCH -> localSeedSongs.filter {
+                    it.title.contains(chip.query, ignoreCase = true) ||
+                        it.artist.contains(chip.query, ignoreCase = true) ||
+                        it.album.contains(chip.query, ignoreCase = true)
+                }
+            }
+            chipLoading = false
+            return@LaunchedEffect
+        }
         when (chip.kind) {
             StudioSeedKind.FAVORITES -> {
                 chipSongs = seedProfile?.favorites.orEmpty()
@@ -233,7 +250,7 @@ fun PlaylistStudioScreen(
         // Every pick earns one related-songs shelf, once, YouTube songs only
         // (a device file has no radio), and the page stops growing at a cap
         // so a 30-song selection does not build an endless column.
-        if (song.source == SongSource.YOUTUBE &&
+        if (!localEdition && song.source == SongSource.YOUTUBE &&
             suggestionGroups.size < MAX_SUGGESTION_GROUPS &&
             suggestedFor.add(song.id)
         ) {
@@ -470,6 +487,16 @@ fun PlaylistStudioScreen(
             // ---- Seed chips from the user's own listening ----
             val profile = seedProfile
             val listeningChips = buildList {
+                if (localEdition) {
+                    add(
+                        StudioSeedChip(
+                            key = "device",
+                            label = context.getString(R.string.addsongs_on_device),
+                            icon = Icons.Rounded.MusicNote,
+                            kind = StudioSeedKind.DEVICE
+                        )
+                    )
+                }
                 if (profile != null) {
                     if (profile.favorites.isNotEmpty()) {
                         add(
@@ -509,7 +536,8 @@ fun PlaylistStudioScreen(
             if (listeningChips.isNotEmpty()) {
                 item(key = "listening_section") {
                     StudioChipRail(
-                        title = stringResource(R.string.studio_from_listening),
+                        title = if (localEdition) stringResource(R.string.tab_library)
+                            else stringResource(R.string.studio_from_listening),
                         chips = listeningChips,
                         activeKey = activeChip?.key,
                         onChipPicked = { chip ->
@@ -520,7 +548,7 @@ fun PlaylistStudioScreen(
                 }
             }
 
-            item(key = "genre_section") {
+            if (!localEdition) item(key = "genre_section") {
                 val genreChips = STUDIO_GENRE_SEEDS.map { genre ->
                     StudioSeedChip(
                         key = "genre_${genre.query}",
@@ -646,7 +674,7 @@ fun PlaylistStudioScreen(
 // Seed model
 // ---------------------------------------------------------------------------
 
-private enum class StudioSeedKind { FAVORITES, ARTIST, SEARCH }
+private enum class StudioSeedKind { DEVICE, FAVORITES, ARTIST, SEARCH }
 
 private data class StudioSeedChip(
     val key: String,

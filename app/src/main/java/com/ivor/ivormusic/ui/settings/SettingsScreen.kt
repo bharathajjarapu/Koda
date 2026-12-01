@@ -304,6 +304,15 @@ internal enum class SettingsPage {
             else -> HUB
         }
 
+    val isVisibleInEdition: Boolean
+        get() = !com.ivor.ivormusic.BuildConfig.LOCAL_EDITION || when (this) {
+            ACCOUNT, CONTENT, VIDEO_HOME, SUBSCRIPTIONS, STORAGE, SPONSORBLOCK,
+            VIDEO_PLAYER, VIDEO_FEED, VIDEO_SHADERS,
+            // Scrobbling is online; the edition keeps only artist info online.
+            LASTFM, LISTENBRAINZ -> false
+            else -> true
+        }
+
     /** The hub row this page lives under: itself, or the top of its chain of parents. */
     val root: SettingsPage
         get() = if (this == HUB || parent == HUB) this else parent.root
@@ -536,7 +545,8 @@ fun SettingsScreen(
     // Saveable because the palette, Subscriptions and a few others are routes of
     // their own: going to one takes Settings out of composition, and plain
     // remember came back from it on the hub rather than the page that opened it.
-    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SettingsPage.HUB) }
+    var savedPage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SettingsPage.HUB) }
+    val page = savedPage.takeIf { it.isVisibleInEdition } ?: SettingsPage.HUB
     var searchQuery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     // A result picked from the search: its page scrolls to the row and pulses it.
     val settingsJump = remember { SettingsJumpState() }
@@ -547,7 +557,9 @@ fun SettingsScreen(
     // away - which would cancel a backup half written or a restore half
     // applied. While it is busy the page stays where it is.
     var backupBusy by remember { mutableStateOf(false) }
-    val openPage: (SettingsPage) -> Unit = { target -> if (!backupBusy) page = target }
+    val openPage: (SettingsPage) -> Unit = { target ->
+        if (!backupBusy && target.isVisibleInEdition) savedPage = target
+    }
 
     // List-detail on a window wide enough for both: the hub stays on the
     // start side and the open category fills the rest, rather than a phone's
@@ -557,7 +569,12 @@ fun SettingsScreen(
     // empty detail pane is a hole in the screen rather than a state.
     val settingsWindow = com.ivor.ivormusic.ui.theme.currentWindowLayout()
     val twoPane = settingsWindow.supportsTwoPanes
-    val detailPage = if (page == SettingsPage.HUB) SettingsPage.ACCOUNT else page
+    val defaultDetailPage = if (SettingsPage.ACCOUNT.isVisibleInEdition) {
+        SettingsPage.ACCOUNT
+    } else {
+        SettingsPage.LOCAL_LIBRARY
+    }
+    val detailPage = if (page == SettingsPage.HUB) defaultDetailPage else page
     val nestedPage = page != SettingsPage.HUB && page.parent != SettingsPage.HUB
 
     /**
@@ -602,7 +619,7 @@ fun SettingsScreen(
         if (twoPane) {
             try {
                 events.collect { }
-                if (nestedPage) page = page.parent else searchQuery = ""
+                if (nestedPage) savedPage = page.parent else searchQuery = ""
             } catch (cancelled: CancellationException) {
                 // Nothing moved, so there is nothing to spring back.
             }
@@ -630,12 +647,12 @@ fun SettingsScreen(
                             stiffness = Spring.StiffnessMedium
                         )
                     )
-                    page = page.parent
+                    savedPage = page.parent
                 }
                 // A button press, or three-button navigation: no gesture to
                 // continue from, so the ordinary transition is still the right
                 // one and the peel stays out of it entirely.
-                hasPage -> page = page.parent
+                hasPage -> savedPage = page.parent
                 else -> searchQuery = ""
             }
         } catch (cancelled: CancellationException) {
@@ -818,8 +835,8 @@ fun SettingsScreen(
                     showAuthDialog = true
                 }
             },
-            onOpenPage = { page = it },
-            onBack = { page = SettingsPage.HUB }
+            onOpenPage = openPage,
+            onBack = { savedPage = SettingsPage.HUB }
         )
 
         SettingsPage.CUSTOMIZATION -> CustomizationSettingsPage(
@@ -831,8 +848,8 @@ fun SettingsScreen(
             spotlightHome = spotlightHome,
             nonExpressiveNavigationBar = nonExpressiveNavigationBar,
             hapticsLevel = hapticsLevel,
-            onOpenPage = { page = it },
-            onBack = { page = SettingsPage.HUB }
+            onOpenPage = openPage,
+            onBack = { savedPage = SettingsPage.HUB }
         )
 
         SettingsPage.APPEARANCE -> AppearanceSettingsPage(
@@ -843,7 +860,7 @@ fun SettingsScreen(
             onNavigateToColorPalette = onNavigateToColorPalette,
             amoledTheme = amoledTheme,
             onAmoledThemeToggle = onAmoledThemeToggle,
-            onBack = { page = SettingsPage.CUSTOMIZATION }
+            onBack = { savedPage = SettingsPage.CUSTOMIZATION }
         )
 
         SettingsPage.HOME_NAVIGATION -> HomeNavigationSettingsPage(
@@ -854,7 +871,7 @@ fun SettingsScreen(
                 onNonExpressiveNavigationBarToggle,
             rotateWithDevice = rotateWithDevice,
             onRotateWithDeviceToggle = onRotateWithDeviceToggle,
-            onBack = { page = SettingsPage.CUSTOMIZATION }
+            onBack = { savedPage = SettingsPage.CUSTOMIZATION }
         )
 
         SettingsPage.GESTURES -> GesturesSettingsPage(
@@ -866,20 +883,20 @@ fun SettingsScreen(
             onPlaylistSwipeStartActionChange = onPlaylistSwipeStartActionChange,
             playlistSwipeEndAction = playlistSwipeEndAction,
             onPlaylistSwipeEndActionChange = onPlaylistSwipeEndActionChange,
-            onBack = { page = SettingsPage.CUSTOMIZATION }
+            onBack = { savedPage = SettingsPage.CUSTOMIZATION }
         )
 
-        SettingsPage.LASTFM -> LastFmSettingsPage(onBack = { page = SettingsPage.HUB })
-        SettingsPage.LISTENBRAINZ -> ListenBrainzSettingsPage(onBack = { page = SettingsPage.HUB })
+        SettingsPage.LASTFM -> LastFmSettingsPage(onBack = { savedPage = SettingsPage.HUB })
+        SettingsPage.LISTENBRAINZ -> ListenBrainzSettingsPage(onBack = { savedPage = SettingsPage.HUB })
         SettingsPage.LYRICS_APPEARANCE -> LyricsAppearancePage(
-            onBack = { page = SettingsPage.LYRICS_APPEARANCE.parent }
+            onBack = { savedPage = SettingsPage.LYRICS_APPEARANCE.parent }
         )
 
         SettingsPage.LYRICS -> LyricsSettingsPage(
-            onOpenAppearance = { page = SettingsPage.LYRICS_APPEARANCE },
+            onOpenAppearance = { savedPage = SettingsPage.LYRICS_APPEARANCE },
             configuration = lyricsConfiguration,
             onChange = onLyricsConfigurationChange,
-            onBack = { page = SettingsPage.HUB }
+            onBack = { savedPage = SettingsPage.HUB }
         )
         SettingsPage.SPONSORBLOCK -> SponsorBlockSettingsPage(
             enabled = sponsorBlockEnabled,
@@ -893,7 +910,7 @@ fun SettingsScreen(
             onShowNoticeToggle = onSponsorBlockNoticeToggle,
             minDurationMs = sponsorBlockMinDurationMs,
             onMinDurationChange = onSponsorBlockMinDurationChange,
-            onBack = { page = SettingsPage.HUB }
+            onBack = { savedPage = SettingsPage.HUB }
         )
 
         // Back lands on Customization rather than the hub: this page is
@@ -902,11 +919,11 @@ fun SettingsScreen(
         SettingsPage.DISPLAY_SIZE -> DisplaySizeSettingsPage(
             uiScale = uiScale,
             onUiScaleChange = onUiScaleChange,
-            onBack = { page = SettingsPage.CUSTOMIZATION }
+            onBack = { savedPage = SettingsPage.CUSTOMIZATION }
         )
 
         SettingsPage.APP_ICON -> AppIconSettingsPage(
-            onBack = { page = SettingsPage.CUSTOMIZATION }
+            onBack = { savedPage = SettingsPage.CUSTOMIZATION }
         )
 
         SettingsPage.PLAYER -> PlayerSettingsPage(
@@ -924,27 +941,27 @@ fun SettingsScreen(
             onWaveformSeekBarToggle = onWaveformSeekBarToggle,
             ambientBackground = ambientBackground,
             onAmbientBackgroundToggle = onAmbientBackgroundToggle,
-            onBack = { page = SettingsPage.CUSTOMIZATION }
+            onBack = { savedPage = SettingsPage.CUSTOMIZATION }
         )
 
         SettingsPage.VIDEO_PLAYER -> VideoPlayerSettingsPage(
-            onBack = { page = SettingsPage.VIDEO_PLAYER.parent }
+            onBack = { savedPage = SettingsPage.VIDEO_PLAYER.parent }
         )
 
         SettingsPage.VIDEO_SHADERS -> VideoShaderSettingsPage(
-            onBack = { page = SettingsPage.VIDEO_SHADERS.parent }
+            onBack = { savedPage = SettingsPage.VIDEO_SHADERS.parent }
         )
 
         SettingsPage.STANDBY -> StandbySettingsPage(
-            onBack = { page = SettingsPage.STANDBY.parent }
+            onBack = { savedPage = SettingsPage.STANDBY.parent }
         )
 
         SettingsPage.VIDEO_FEED -> VideoFeedSettingsPage(
-            onBack = { page = SettingsPage.VIDEO_FEED.parent }
+            onBack = { savedPage = SettingsPage.VIDEO_FEED.parent }
         )
 
         SettingsPage.MINI_PLAYER -> MiniPlayerSettingsPage(
-            onBack = { page = SettingsPage.MINI_PLAYER.parent }
+            onBack = { savedPage = SettingsPage.MINI_PLAYER.parent }
         )
 
         SettingsPage.PLAYBACK -> PlaybackSettingsPage(
@@ -980,7 +997,7 @@ fun SettingsScreen(
             frameInterpolationMaxFps = frameInterpolationMaxFps,
             onFrameInterpolationMaxFpsChange = onFrameInterpolationMaxFpsChange,
             onOpenQualityPicker = { qualityDialogTarget = it },
-            onBack = { page = SettingsPage.HUB }
+            onBack = { savedPage = SettingsPage.HUB }
         )
 
         SettingsPage.CONTENT -> ContentSettingsPage(
@@ -1012,8 +1029,8 @@ fun SettingsScreen(
             onShowShortsButtons = { showShortsButtonsDialog = true },
             onNavigateToNotInterested = onNavigateToNotInterested,
             onNavigateToTaste = onNavigateToTaste,
-            onNavigateToVideoHome = { page = SettingsPage.VIDEO_HOME },
-            onBack = { page = SettingsPage.HUB }
+            onNavigateToVideoHome = { openPage(SettingsPage.VIDEO_HOME) },
+            onBack = { savedPage = SettingsPage.HUB }
         )
 
         SettingsPage.VIDEO_HOME -> VideoHomeSettingsPage(
@@ -1023,7 +1040,7 @@ fun SettingsScreen(
             onDestinationVisibleChange =
                 onVideoHomeDestinationVisibleChange,
             onMoveDestination = onMoveVideoHomeDestination,
-            onBack = { page = SettingsPage.CONTENT },
+            onBack = { savedPage = SettingsPage.CONTENT },
         )
 
         SettingsPage.SUBSCRIPTIONS -> SubscriptionsSettingsPage(
@@ -1035,7 +1052,7 @@ fun SettingsScreen(
             onSubscriptionRefreshChange = onSubscriptionRefreshChange,
             onNavigateToSubscriptions = onNavigateToSubscriptions,
             onOpenRoutingPicker = { subscriptionDialogTarget = it },
-            onBack = { page = SettingsPage.HUB }
+            onBack = { savedPage = SettingsPage.HUB }
         )
 
         SettingsPage.STORAGE -> StorageSettingsPage(
@@ -1055,7 +1072,7 @@ fun SettingsScreen(
             onClearCacheClick = onClearCacheClick,
             onClearVideoCacheClick = onClearVideoCacheClick,
             onClearShortsCacheClick = onClearShortsCacheClick,
-            onBack = { page = SettingsPage.HUB }
+            onBack = { savedPage = SettingsPage.HUB }
         )
 
         SettingsPage.NOTIFICATIONS -> NotificationsSettingsPage(
@@ -1096,7 +1113,7 @@ fun SettingsScreen(
                     .promotedNotificationSettingsIntent()
                     ?.let { runCatching { context.startActivity(it) } }
             },
-            onBack = { page = SettingsPage.HUB }
+            onBack = { savedPage = SettingsPage.HUB }
         )
 
         SettingsPage.LOCAL_LIBRARY -> LocalLibrarySettingsPage(
@@ -1104,7 +1121,7 @@ fun SettingsScreen(
             onLoadLocalSongsToggle = onLoadLocalSongsToggle,
             excludedFolderCount = excludedFolders.size,
             onOpenFolderExclusion = openFolderExclusion,
-            onBack = { page = SettingsPage.HUB }
+            onBack = { savedPage = SettingsPage.HUB }
         )
 
             SettingsPage.ADVANCED -> AdvancedSettingsPage(
@@ -1113,14 +1130,14 @@ fun SettingsScreen(
                 onReportBug = onNavigateToReportBug,
                 onOpenTimeLimit = onNavigateToTimeLimit,
                 onOpenAutoHelp = { showAutoHelpDialog = true },
-                onBack = { page = SettingsPage.HUB }
+                onBack = { savedPage = SettingsPage.HUB }
             )
 
             SettingsPage.BACKUP -> {
                 // Leaving composition mid-work must not leave the hub locked.
                 DisposableEffect(Unit) { onDispose { backupBusy = false } }
                 BackupScreen(
-                    onBack = { page = SettingsPage.HUB },
+                    onBack = { savedPage = SettingsPage.HUB },
                     contentPadding = PaddingValues(bottom = SettingsMiniPlayerClearance),
                     onBusyChange = { backupBusy = it }
                 )
@@ -1152,7 +1169,7 @@ fun SettingsScreen(
             privateDownloadsEnabled = privateDownloadsEnabled,
             cacheEnabled = cacheEnabled,
             currentCacheSize = currentCacheSize,
-            liveDownloadUpdates = liveDownloadUpdates,
+            liveDownloadUpdates = !com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && liveDownloadUpdates,
             livePlaybackUpdates = livePlaybackUpdates,
             canPostPromoted = canPostPromoted,
             loadLocalSongs = loadLocalSongs,
@@ -1428,28 +1445,30 @@ fun SettingsScreen(
     }
 
     // Per-network stream quality pickers (video + music, Wi-Fi + mobile data)
-    qualityDialogTarget?.let { target ->
-        val currentQuality = when (target) {
-            QualityDialogTarget.VIDEO_WIFI -> videoQualityWifi
-            QualityDialogTarget.VIDEO_MOBILE -> videoQualityMobile
-            QualityDialogTarget.MUSIC_WIFI -> musicQualityWifi
-            QualityDialogTarget.MUSIC_MOBILE -> musicQualityMobile
+    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+        qualityDialogTarget?.let { target ->
+            val currentQuality = when (target) {
+                QualityDialogTarget.VIDEO_WIFI -> videoQualityWifi
+                QualityDialogTarget.VIDEO_MOBILE -> videoQualityMobile
+                QualityDialogTarget.MUSIC_WIFI -> musicQualityWifi
+                QualityDialogTarget.MUSIC_MOBILE -> musicQualityMobile
+            }
+            val onQualitySelected: (String) -> Unit = when (target) {
+                QualityDialogTarget.VIDEO_WIFI -> onVideoQualityWifiChange
+                QualityDialogTarget.VIDEO_MOBILE -> onVideoQualityMobileChange
+                QualityDialogTarget.MUSIC_WIFI -> onMusicQualityWifiChange
+                QualityDialogTarget.MUSIC_MOBILE -> onMusicQualityMobileChange
+            }
+            StreamQualityDialog(
+                target = target,
+                currentQuality = currentQuality,
+                onQualitySelected = {
+                    onQualitySelected(it)
+                    qualityDialogTarget = null
+                },
+                onDismiss = { qualityDialogTarget = null }
+            )
         }
-        val onQualitySelected: (String) -> Unit = when (target) {
-            QualityDialogTarget.VIDEO_WIFI -> onVideoQualityWifiChange
-            QualityDialogTarget.VIDEO_MOBILE -> onVideoQualityMobileChange
-            QualityDialogTarget.MUSIC_WIFI -> onMusicQualityWifiChange
-            QualityDialogTarget.MUSIC_MOBILE -> onMusicQualityMobileChange
-        }
-        StreamQualityDialog(
-            target = target,
-            currentQuality = currentQuality,
-            onQualitySelected = {
-                onQualitySelected(it)
-                qualityDialogTarget = null
-            },
-            onDismiss = { qualityDialogTarget = null }
-        )
     }
 
     // Where subscriptions are read from / written to
@@ -1736,18 +1755,20 @@ private fun SettingsHub(
                 }
             } else {
 
-            item {
-                SettingsSection(title = stringResource(R.string.settings_section_you)) {
-                    SettingsCard {
-                        SettingsHubRow(
-                            icon = Icons.Rounded.AccountCircle,
-                            title = stringResource(R.string.settings_account),
-                            value = accountValue,
-                            onClick = { onOpenPage(SettingsPage.ACCOUNT) },
-                            selected = selectedPage == SettingsPage.ACCOUNT,
-                            iconShape = MaterialShapes.Sunny.toShape(),
-                            explanation = stringResource(R.string.si_hub_account)
-                        )
+            if (SettingsPage.ACCOUNT.isVisibleInEdition) {
+                item {
+                    SettingsSection(title = stringResource(R.string.settings_section_you)) {
+                        SettingsCard {
+                            SettingsHubRow(
+                                icon = Icons.Rounded.AccountCircle,
+                                title = stringResource(R.string.settings_account),
+                                value = accountValue,
+                                onClick = { onOpenPage(SettingsPage.ACCOUNT) },
+                                selected = selectedPage == SettingsPage.ACCOUNT,
+                                iconShape = MaterialShapes.Sunny.toShape(),
+                                explanation = stringResource(R.string.si_hub_account)
+                            )
+                        }
                     }
                 }
             }
@@ -1785,87 +1806,100 @@ private fun SettingsHub(
             }
 
             item {
-                SettingsSection(title = stringResource(R.string.settings_section_playback_and_content)) {
+                SettingsSection(title = stringResource(
+                    if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) R.string.sp_playback else R.string.settings_section_playback_and_content
+                )) {
                     SettingsCard {
                         SettingsHubRow(
                             icon = Icons.Rounded.GraphicEq,
-                            title = stringResource(R.string.settings_playback_and_quality),
-                            value = "${musicQualityLabel(musicQualityWifi)} music, " +
-                                "${videoQualityLabel(videoQualityWifi)} video on Wi-Fi",
+                            title = stringResource(if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) R.string.sp_playback else R.string.settings_playback_and_quality),
+                            value = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                                stringResource(R.string.sp_song_transitions)
+                            } else {
+                                "${musicQualityLabel(musicQualityWifi)} music, " +
+                                    "${videoQualityLabel(videoQualityWifi)} video on Wi-Fi"
+                            },
                             onClick = { onOpenPage(SettingsPage.PLAYBACK) },
                             selected = selectedPage == SettingsPage.PLAYBACK,
                             tint = MaterialTheme.colorScheme.secondary,
                             iconShape = MaterialShapes.SoftBurst.toShape(),
-                            explanation = stringResource(R.string.si_hub_playback)
+                            explanation = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) null else stringResource(R.string.si_hub_playback)
                         )
-                        SettingsDivider()
-                        SettingsHubRow(
-                            icon = Icons.Rounded.VideoLibrary,
-                            title = stringResource(R.string.settings_content_and_feeds),
-                            value = contentValue,
-                            onClick = { onOpenPage(SettingsPage.CONTENT) },
-                            selected = selectedPage == SettingsPage.CONTENT,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            iconShape = MaterialShapes.Gem.toShape(),
-                            explanation = stringResource(R.string.si_hub_content)
-                        )
-                        SettingsDivider()
-                        SettingsHubRow(
-                            icon = Icons.Rounded.Subscriptions,
-                            title = stringResource(R.string.settings_subscriptions),
-                            value = subscriptionSourceLabel(subscriptionSource),
-                            onClick = { onOpenPage(SettingsPage.SUBSCRIPTIONS) },
-                            selected = selectedPage == SettingsPage.SUBSCRIPTIONS,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            iconShape = MaterialShapes.Cookie6Sided.toShape(),
-                            explanation = stringResource(R.string.si_hub_subscriptions)
-                        )
+                        if (SettingsPage.CONTENT.isVisibleInEdition) {
+                            SettingsDivider()
+                            SettingsHubRow(
+                                icon = Icons.Rounded.VideoLibrary,
+                                title = stringResource(R.string.settings_content_and_feeds),
+                                value = contentValue,
+                                onClick = { onOpenPage(SettingsPage.CONTENT) },
+                                selected = selectedPage == SettingsPage.CONTENT,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                iconShape = MaterialShapes.Gem.toShape(),
+                                explanation = stringResource(R.string.si_hub_content)
+                            )
+                            SettingsDivider()
+                            SettingsHubRow(
+                                icon = Icons.Rounded.Subscriptions,
+                                title = stringResource(R.string.settings_subscriptions),
+                                value = subscriptionSourceLabel(subscriptionSource),
+                                onClick = { onOpenPage(SettingsPage.SUBSCRIPTIONS) },
+                                selected = selectedPage == SettingsPage.SUBSCRIPTIONS,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                iconShape = MaterialShapes.Cookie6Sided.toShape(),
+                                explanation = stringResource(R.string.si_hub_subscriptions)
+                            )
+                        }
                         SettingsDivider()
                         SettingsHubRow(
                             icon = Icons.Rounded.MusicNote,
                             title = stringResource(R.string.lyrics_settings_title),
-                            value = if (lyricsConfiguration.remoteEnabled && lyricsConfiguration.enabledProviders.isNotEmpty())
+                            value = if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION &&
+                                lyricsConfiguration.remoteEnabled && lyricsConfiguration.enabledProviders.isNotEmpty())
                                 stringResource(R.string.lyrics_provider_summary, lyricsConfiguration.enabledProviders.size, lyricsConfiguration.enabledProviders.first())
                             else stringResource(R.string.lyrics_local_only),
                             onClick = { onOpenPage(SettingsPage.LYRICS) },
                             selected = selectedPage == SettingsPage.LYRICS,
                             tint = MaterialTheme.colorScheme.tertiary,
                             iconShape = MaterialShapes.Cookie6Sided.toShape(),
-                            explanation = stringResource(R.string.lyrics_settings_intro)
+                            explanation = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) null else stringResource(R.string.lyrics_settings_intro)
                         )
-                        SettingsDivider()
-                        LastFmHubRow(
-                            onClick = { onOpenPage(SettingsPage.LASTFM) },
-                            selected = selectedPage == SettingsPage.LASTFM
-                        )
-                        SettingsDivider()
-                        ListenBrainzHubRow(
-                            onClick = { onOpenPage(SettingsPage.LISTENBRAINZ) },
-                            selected = selectedPage == SettingsPage.LISTENBRAINZ
-                        )
-                        SettingsDivider()
-                        SettingsHubRow(
-                            icon = Icons.Rounded.MoneyOff,
-                            title = stringResource(R.string.sb_title),
-                            // The live value is how many categories will
-                            // actually act, which is the thing that varies
-                            // once it is on - "On" alone says nothing.
-                            value = if (!sponsorBlockEnabled) {
-                                stringResource(R.string.haptic_level_off)
-                            } else {
-                                val active = sponsorBlockActions.count {
-                                    it.value != SegmentAction.IGNORE
-                                }
-                                pluralStringResource(
-                                    R.plurals.sb_active_categories, active, active
-                                )
-                            },
-                            onClick = { onOpenPage(SettingsPage.SPONSORBLOCK) },
-                            selected = selectedPage == SettingsPage.SPONSORBLOCK,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            iconShape = MaterialShapes.Boom.toShape(),
-                            explanation = stringResource(R.string.si_hub_sponsorblock)
-                        )
+                        if (SettingsPage.LASTFM.isVisibleInEdition) {
+                            SettingsDivider()
+                            LastFmHubRow(
+                                onClick = { onOpenPage(SettingsPage.LASTFM) },
+                                selected = selectedPage == SettingsPage.LASTFM
+                            )
+                            SettingsDivider()
+                            ListenBrainzHubRow(
+                                onClick = { onOpenPage(SettingsPage.LISTENBRAINZ) },
+                                selected = selectedPage == SettingsPage.LISTENBRAINZ
+                            )
+                        }
+                        if (SettingsPage.SPONSORBLOCK.isVisibleInEdition) {
+                            SettingsDivider()
+                            SettingsHubRow(
+                                icon = Icons.Rounded.MoneyOff,
+                                title = stringResource(R.string.sb_title),
+                                // The live value is how many categories will
+                                // actually act, which is the thing that varies
+                                // once it is on - "On" alone says nothing.
+                                value = if (!sponsorBlockEnabled) {
+                                    stringResource(R.string.haptic_level_off)
+                                } else {
+                                    val active = sponsorBlockActions.count {
+                                        it.value != SegmentAction.IGNORE
+                                    }
+                                    pluralStringResource(
+                                        R.plurals.sb_active_categories, active, active
+                                    )
+                                },
+                                onClick = { onOpenPage(SettingsPage.SPONSORBLOCK) },
+                                selected = selectedPage == SettingsPage.SPONSORBLOCK,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                iconShape = MaterialShapes.Boom.toShape(),
+                                explanation = stringResource(R.string.si_hub_sponsorblock)
+                            )
+                        }
                     }
                 }
             }
@@ -1873,15 +1907,17 @@ private fun SettingsHub(
             item {
                 SettingsSection(title = stringResource(R.string.settings_section_system)) {
                     SettingsCard {
-                        SettingsHubRow(
-                            icon = Icons.Rounded.Folder,
-                            title = stringResource(R.string.settings_storage_and_cache),
-                            value = storageValue,
-                            onClick = { onOpenPage(SettingsPage.STORAGE) },
-                            selected = selectedPage == SettingsPage.STORAGE,
-                            iconShape = MaterialShapes.Arch.toShape(),
-                            explanation = stringResource(R.string.si_hub_storage)
-                        )
+                        if (SettingsPage.STORAGE.isVisibleInEdition) {
+                            SettingsHubRow(
+                                icon = Icons.Rounded.Folder,
+                                title = stringResource(R.string.settings_storage_and_cache),
+                                value = storageValue,
+                                onClick = { onOpenPage(SettingsPage.STORAGE) },
+                                selected = selectedPage == SettingsPage.STORAGE,
+                                iconShape = MaterialShapes.Arch.toShape(),
+                                explanation = stringResource(R.string.si_hub_storage)
+                            )
+                        }
                         if (ThemePreferences.SUPPORTS_LIVE_UPDATES) {
                             SettingsDivider()
                             SettingsHubRow(
@@ -1907,7 +1943,7 @@ private fun SettingsHub(
                             onClick = { onOpenPage(SettingsPage.LOCAL_LIBRARY) },
                             selected = selectedPage == SettingsPage.LOCAL_LIBRARY,
                             iconShape = MaterialShapes.Pentagon.toShape(),
-                            explanation = stringResource(R.string.si_hub_local_library)
+                            explanation = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) null else stringResource(R.string.si_hub_local_library)
                         )
                         SettingsDivider()
                         SettingsHubRow(
@@ -2764,17 +2800,19 @@ private fun ExpressiveAboutDialog(
                     item {
                         SettingsSection(title = stringResource(R.string.about_project)) {
                             SettingsCard {
-                                SettingsRow(
-                                    icon = Icons.Rounded.SystemUpdate,
-                                    title = stringResource(R.string.action_check_updates),
-                                    subtitle = stringResource(R.string.about_update_subtitle),
-                                    onClick = {
-                                        onDismiss()
-                                        onNavigateToUpdate()
-                                    },
-                                    showChevron = true,
-                                )
-                                SettingsDivider()
+                                if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                                    SettingsRow(
+                                        icon = Icons.Rounded.SystemUpdate,
+                                        title = stringResource(R.string.action_check_updates),
+                                        subtitle = stringResource(R.string.about_update_subtitle),
+                                        onClick = {
+                                            onDismiss()
+                                            onNavigateToUpdate()
+                                        },
+                                        showChevron = true,
+                                    )
+                                    SettingsDivider()
+                                }
                                 SettingsRow(
                                     icon = Icons.Rounded.Code,
                                     title = stringResource(R.string.about_source_code),

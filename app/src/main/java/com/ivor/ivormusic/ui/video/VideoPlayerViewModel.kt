@@ -1272,6 +1272,7 @@ class VideoPlayerViewModel(application: android.app.Application) : AndroidViewMo
      * file read below is in flight.
      */
     private fun restoreVideoSession() {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         if (_currentVideo.value != null) return
         viewModelScope.launch {
             val session = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

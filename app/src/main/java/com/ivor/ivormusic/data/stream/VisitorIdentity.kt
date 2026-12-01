@@ -231,6 +231,7 @@ internal class VisitorIdentity(
      * bytes and one round trip [verified July 2026] - then the bootstrap page.
      */
     private suspend fun mint(): String? = withContext(Dispatchers.IO) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@withContext null
         mintFromApi() ?: mintFromBootstrapPage()
     }
 

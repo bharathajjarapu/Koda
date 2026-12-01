@@ -19,12 +19,17 @@ val localProps = Properties().apply {
 fun signingCredential(envName: String, propName: String): String? =
     System.getenv(envName) ?: localProps.getProperty(propName)
 
+val localEdition = true
+
 android {
     namespace = "com.ivor.ivormusic"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.ivor.ivormusic"
+        // Local Edition: device music only, no YouTube. Its own id so it
+        // installs beside the YouTube app; the namespace stays com.ivor.ivormusic.
+        applicationId = if (localEdition) "com.ivor.ivormusic.local" else "com.ivor.ivormusic"
+        buildConfigField("boolean", "LOCAL_EDITION", localEdition.toString())
         // Android 8.0. Anything below 33 only works because core library
         // desugaring is enabled below - NewPipe Extractor calls Java 10/11
         // methods (URLEncoder.encode(String, Charset) and friends) that the
@@ -33,7 +38,9 @@ android {
         targetSdk = 36
         versionCode = 32
         versionName = "5.4"
-        manifestPlaceholders["appLabel"] = "@string/app_name"
+        manifestPlaceholders["appLabel"] = if (localEdition) "Koda Local" else "@string/app_name"
+        manifestPlaceholders["audioChooserLabel"] = if (localEdition) "Koda Local" else "@string/app_name"
+        manifestPlaceholders["fullEditionHandoffs"] = (!localEdition).toString()
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -96,7 +103,8 @@ android {
             // widgets, media session and sign-in state during testing.
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
-            manifestPlaceholders["appLabel"] = "Koda Debug"
+            manifestPlaceholders["appLabel"] = if (localEdition) "Koda Local Debug" else "Koda Debug"
+            if (localEdition) manifestPlaceholders["audioChooserLabel"] = "Koda Local Debug"
         }
         release {
             signingConfig = signingConfigs.getByName("release")

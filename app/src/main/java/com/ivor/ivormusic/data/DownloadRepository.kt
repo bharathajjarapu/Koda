@@ -190,7 +190,7 @@ class DownloadRepository private constructor(private val context: Context) {
 
     private val client = OkHttpClient.Builder()
         .addInterceptor { chain ->
-            if (ThemePreferences.isLocalOnly(context)) {
+            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION || ThemePreferences.isLocalOnly(context)) {
                 throw java.io.IOException("Local only mode is on: network disabled")
             }
             chain.proceed(chain.request())
@@ -733,7 +733,7 @@ class DownloadRepository private constructor(private val context: Context) {
      * falls back to [estimateSongDownloadBytes] for the chosen quality.
      */
     suspend fun songDownloadFormats(song: Song): List<DownloadAudioFormat> =
-        youtubeRepository.getDownloadAudioFormats(song.id)
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) emptyList() else youtubeRepository.getDownloadAudioFormats(song.id)
 
     /**
      * Queue a video download. [qualityLabel] pins the quality picked in the
@@ -785,6 +785,7 @@ class DownloadRepository private constructor(private val context: Context) {
      * companions are fetched only while the real download runs.
      */
     suspend fun estimateSongDownloadBytes(song: Song, quality: String? = null): Long? {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return null
         val url = youtubeRepository.getDownloadAudioStreamUrl(song.id, quality).getOrNull()
             ?: return null
         return remoteMediaSize(url)
@@ -834,6 +835,7 @@ class DownloadRepository private constructor(private val context: Context) {
         loadedVideos: List<VideoItem>,
         qualityLabel: String? = null
     ): Boolean {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return false
         val completeVideos = if (LocalVideoPlaylistsRepository.isLocal(playlistId)) {
             loadedVideos
         } else {
@@ -867,6 +869,7 @@ class DownloadRepository private constructor(private val context: Context) {
     )
 
     private suspend fun enqueue(requests: List<DownloadRequest>) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         val accepted = queueMutex.withLock {
             val existing = _downloadQueue.value.map { it.id }.toSet()
             val additions = requests.filter { request ->
@@ -1056,7 +1059,9 @@ class DownloadRepository private constructor(private val context: Context) {
                     // to two provider timeouts after its bytes have arrived.
                     val lyricsDeferred = async {
                         if (!keepLyrics) return@async null
-                        (lyricsRepository.fetchLyrics(song, allowRemote = !ThemePreferences(context).isLocalOnlyModeEnabled()) as? LyricsResult.Success)
+                        val allowRemote = !com.ivor.ivormusic.BuildConfig.LOCAL_EDITION &&
+                            !ThemePreferences(context).isLocalOnlyModeEnabled()
+                        (lyricsRepository.fetchLyrics(song, allowRemote = allowRemote) as? LyricsResult.Success)
                             ?.toDownloadLyrics()
                             ?.takeIf(String::isNotBlank)
                     }
@@ -1518,6 +1523,7 @@ class DownloadRepository private constructor(private val context: Context) {
      * repository-wide rule that media URLs are never fetched open-ended.
      */
     private suspend fun remoteMediaSize(url: String): Long? {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return null
         val call = client.newCall(
             Request.Builder()
                 .url(url)
@@ -1712,6 +1718,7 @@ class DownloadRepository private constructor(private val context: Context) {
     }
 
     fun resumeDownload(id: String) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         repositoryScope.launch {
             // Let the old task close files before a new one can append to them.
             val stopping = queueMutex.withLock { activeJob.takeIf { activeId == id } }
@@ -1772,6 +1779,7 @@ class DownloadRepository private constructor(private val context: Context) {
 
     /** Re-queue a download that previously failed. */
     fun retryDownload(request: DownloadRequest) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         repositoryScope.launch {
             removeProgress(request.id)
             enqueue(listOf(request))

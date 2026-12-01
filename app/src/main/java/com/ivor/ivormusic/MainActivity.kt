@@ -342,8 +342,9 @@ class MainActivity : ComponentActivity() {
                 val inAppUriHandler = androidx.compose.runtime.remember(platformUriHandler) {
                     object : androidx.compose.ui.platform.UriHandler {
                         override fun openUri(uri: String) {
+                            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && isVideoLink(uri)) return
                             if (com.ivor.ivormusic.data.YouTubeLinkParser.parse(uri) != null) {
-                                openLinkInApp(uri)
+                                if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) openLinkInApp(uri)
                             } else {
                                 runCatching { platformUriHandler.openUri(uri) }
                                     .onFailure {
@@ -687,7 +688,7 @@ class MainActivity : ComponentActivity() {
             com.ivor.ivormusic.util.ModeShortcuts.ACTION_OPEN_VIDEOS -> {
                 val videos = intent.action == com.ivor.ivormusic.util.ModeShortcuts.ACTION_OPEN_VIDEOS
                 neutralize(intent)
-                pendingModeRequest.value = videos
+                if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION || !videos) pendingModeRequest.value = videos
                 return
             }
         }
@@ -701,7 +702,7 @@ class MainActivity : ComponentActivity() {
         // file in the same `data` field a YouTube link would use, and letting
         // the link path see it first would turn a playable file into "no
         // YouTube link found in what you shared".
-        val videoUri = intent.externalVideoUri()
+        val videoUri = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) null else intent.externalVideoUri()
         if (videoUri != null) {
             // Take the grant for as long as the process lives where the sender
             // offered a persistable one; without it the URI stops resolving as
@@ -736,9 +737,36 @@ class MainActivity : ComponentActivity() {
             pendingExternalAudio = com.ivor.ivormusic.ui.player.PendingExternalAudio(audioUri, ++sharedLinkCounter)
             return
         }
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            if (intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND) {
+                neutralize(intent)
+            }
+            return
+        }
         val text = intent.sharedLinkText() ?: return
         neutralize(intent)
         pendingSharedLink = PendingSharedLink(text, ++sharedLinkCounter)
+    }
+
+    private fun isVideoLink(link: String): Boolean {
+        val text = link.trim()
+        val parsed = android.net.Uri.parse(text)
+        if (parsed.scheme.equals("vnd.youtube", ignoreCase = true)) return true
+        val uri = if (parsed.scheme == null) {
+            android.net.Uri.parse("https://${text.removePrefix("//")}")
+        } else {
+            parsed
+        }
+        val host = uri.host.orEmpty().trimEnd('.').lowercase()
+        val youtubeHosts = listOf(
+            "youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com", "ytimg.com",
+            "youtube.googleapis.com", "youtubei.googleapis.com"
+        )
+        if (youtubeHosts.any { host == it || host.endsWith(".$it") }) return true
+
+        val extension = uri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()
+        return android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(extension)?.startsWith("video/") == true
     }
 
     /** A YouTube link tapped inside Koda, opened through the shared-link path. */
@@ -948,13 +976,20 @@ fun MusicApp(
     onLocalOnlyModeToggle: (Boolean) -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
     val navController = rememberNavController()
     val pendingNav by MainActivity.pendingNavigation
     LaunchedEffect(pendingNav) {
         val target = pendingNav
         if (target != null) {
             MainActivity.pendingNavigation.value = null
-            navController.navigate(target)
+            if (!localEdition || target in setOf(
+                    "home", "settings", "color_palette", "backup", "stats", "recap",
+                    "update", "licenses", "report", "app_time_limit"
+                )
+            ) {
+                navController.navigate(target)
+            }
         }
     }
     // Scope the player VM to the ViewModelStore so it survives configuration
@@ -1011,7 +1046,7 @@ fun MusicApp(
     // over a video. That is the right behaviour for a switch and the wrong one
     // for a handover, so the two are now separate entry points. [scar]
     val changePlaybackMode: (Boolean, Boolean) -> Unit = { nextVideoMode, pauseMusic ->
-        if (nextVideoMode != videoMode) {
+        if (nextVideoMode != videoMode && (!localEdition || !nextVideoMode)) {
             if (pauseMusic) playerViewModel.pause()
             videoPlayerViewModel.setExpanded(false)
             videoPlayerViewModel.pause()
@@ -1134,6 +1169,7 @@ fun MusicApp(
     // does not exist), so it closes itself and the stream reopens here, where
     // the vertical live layout lives.
     androidx.compose.runtime.LaunchedEffect(shortsPlayerViewModel) {
+        if (localEdition) return@LaunchedEffect
         shortsPlayerViewModel.liveHandoff.collect { liveVideo ->
             videoPlayerViewModel.playVideo(liveVideo)
         }
@@ -1170,7 +1206,7 @@ fun MusicApp(
     }
 
     val openChannel: (String) -> Unit = openChannel@{ channelId ->
-        if (channelId.isBlank()) return@openChannel
+        if (localEdition || channelId.isBlank()) return@openChannel
         videoPlayerViewModel.setExpanded(false)
         shortsPlayerViewModel.close()
         navController.navigate("channel/${android.net.Uri.encode(channelId)}")
@@ -1182,7 +1218,7 @@ fun MusicApp(
     // when the endless swipe player is disabled.
     val openShorts: (List<com.ivor.ivormusic.data.ShortsItem>, Int) -> Unit =
         openShorts@{ shorts, index ->
-            if (shorts.isEmpty()) return@openShorts
+            if (localEdition || shorts.isEmpty()) return@openShorts
             val selectedShort = shorts.getOrNull(index.coerceIn(0, shorts.lastIndex))
                 ?: return@openShorts
             if (!shortsEnabled) {
@@ -1306,7 +1342,9 @@ fun MusicApp(
     val currentShort by shortsPlayerViewModel.currentVideo.collectAsState()
     androidx.compose.runtime.SideEffect {
         onPipStateChanged(
-            (overlayVideo != null && isVideoOverlayExpanded) || (isShortsOpen && currentShort != null)
+            !localEdition && (
+                (overlayVideo != null && isVideoOverlayExpanded) || (isShortsOpen && currentShort != null)
+            )
         )
     }
 
@@ -1314,44 +1352,46 @@ fun MusicApp(
     // (advancing to the next video while in PiP means the user returns to
     // a video they did not put there).
     androidx.compose.runtime.LaunchedEffect(isInPipMode) {
-        videoPlayerViewModel.setInPipMode(isInPipMode)
+        if (!localEdition) videoPlayerViewModel.setInPipMode(isInPipMode)
     }
 
-    // Opens YouTube links shared into the app. Composed above the PiP
-    // early return so its remembered deduplication token survives PiP
-    // transitions; disabled while in PiP so it does not try to navigate
-    // or start a new video inside the tiny window.
-    SharedLinkHandler(
-        pendingLink = pendingSharedLink,
-        enabled = onboardingCompleted && !isInPipMode,
-        localOnlyMode = localOnlyMode,
-        homeViewModel = homeViewModel,
-        playerViewModel = playerViewModel,
-        videoPlayerViewModel = videoPlayerViewModel,
-        onNavigateHome = {
-            navController.navigate("home") {
-                popUpTo("home") { inclusive = false }
-                launchSingleTop = true
-            }
-        },
-        onOpenChannel = openChannel
-    )
+    if (!localEdition) {
+        // Opens YouTube links shared into the app. Composed above the PiP
+        // early return so its remembered deduplication token survives PiP
+        // transitions; disabled while in PiP so it does not try to navigate
+        // or start a new video inside the tiny window.
+        SharedLinkHandler(
+            pendingLink = pendingSharedLink,
+            enabled = onboardingCompleted && !isInPipMode,
+            localOnlyMode = localOnlyMode,
+            homeViewModel = homeViewModel,
+            playerViewModel = playerViewModel,
+            videoPlayerViewModel = videoPlayerViewModel,
+            onNavigateHome = {
+                navController.navigate("home") {
+                    popUpTo("home") { inclusive = false }
+                    launchSingleTop = true
+                }
+            },
+            onOpenChannel = openChannel
+        )
 
-    com.ivor.ivormusic.ui.video.ExternalVideoHandler(
-        pending = pendingExternalVideo,
-        // Deliberately not gated on PiP, unlike the shared-link handler above.
-        // A file hand-off is an explicit "play this now", and the window it
-        // would replace is the one still playing the previous video - holding
-        // it until PiP happens to end is what left the two fighting.
-        enabled = onboardingCompleted,
-        videoPlayerViewModel = videoPlayerViewModel,
-        onNavigateHome = {
-            navController.navigate("home") {
-                popUpTo("home") { inclusive = false }
-                launchSingleTop = true
+        com.ivor.ivormusic.ui.video.ExternalVideoHandler(
+            pending = pendingExternalVideo,
+            // Deliberately not gated on PiP, unlike the shared-link handler above.
+            // A file hand-off is an explicit "play this now", and the window it
+            // would replace is the one still playing the previous video - holding
+            // it until PiP happens to end is what left the two fighting.
+            enabled = onboardingCompleted,
+            videoPlayerViewModel = videoPlayerViewModel,
+            onNavigateHome = {
+                navController.navigate("home") {
+                    popUpTo("home") { inclusive = false }
+                    launchSingleTop = true
+                }
             }
-        }
-    )
+        )
+    }
 
     com.ivor.ivormusic.ui.player.ExternalAudioHandler(
         pending = pendingExternalAudio,
@@ -1366,26 +1406,28 @@ fun MusicApp(
         }
     )
 
-    // Drives the PiP window's shape and its transport controls. Composed above
-    // the early return so the package-scoped receiver remains alive when the
-    // normal app UI is replaced by the dedicated video-only PiP surface.
-    com.ivor.ivormusic.ui.video.VideoPipController(
-        viewModel = videoPlayerViewModel,
-        suspended = isShortsOpen
-    )
-    com.ivor.ivormusic.ui.shorts.ShortsPipController(viewModel = shortsPlayerViewModel)
+    if (!localEdition) {
+        // Drives the PiP window's shape and its transport controls. Composed above
+        // the early return so the package-scoped receiver remains alive when the
+        // normal app UI is replaced by the dedicated video-only PiP surface.
+        com.ivor.ivormusic.ui.video.VideoPipController(
+            viewModel = videoPlayerViewModel,
+            suspended = isShortsOpen
+        )
+        com.ivor.ivormusic.ui.shorts.ShortsPipController(viewModel = shortsPlayerViewModel)
 
-    // In system PiP the app is just a video surface. Returning here keeps the
-    // NavHost, both players and every overlay out of the composition entirely,
-    // rather than letting them draw and animate behind a window nobody can see
-    // them in.
-    if (isInPipMode) {
-        if (isShortsOpen) {
-            com.ivor.ivormusic.ui.shorts.ShortsPipSurface(viewModel = shortsPlayerViewModel)
-        } else {
-            com.ivor.ivormusic.ui.video.PipVideoSurface(viewModel = videoPlayerViewModel)
+        // In system PiP the app is just a video surface. Returning here keeps the
+        // NavHost, both players and every overlay out of the composition entirely,
+        // rather than letting them draw and animate behind a window nobody can see
+        // them in.
+        if (isInPipMode) {
+            if (isShortsOpen) {
+                com.ivor.ivormusic.ui.shorts.ShortsPipSurface(viewModel = shortsPlayerViewModel)
+            } else {
+                com.ivor.ivormusic.ui.video.PipVideoSurface(viewModel = videoPlayerViewModel)
+            }
+            return
         }
-        return
     }
 
     androidx.compose.runtime.CompositionLocalProvider(
@@ -1398,38 +1440,40 @@ fun MusicApp(
     ) {
         NavHost(
             navController = navController,
-            startDestination = if (onboardingCompleted) "home" else "onboarding"
+            startDestination = if (localEdition || onboardingCompleted) "home" else "onboarding"
         ) {
-            composable("onboarding") {
-                OnboardingScreen(
-                    currentThemeMode = currentThemeMode,
-                    onThemeModeChange = onThemeModeChange,
-                    loadLocalSongs = loadLocalSongs,
-                    onLoadLocalSongsToggle = onLoadLocalSongsToggle,
-                    ambientBackground = ambientBackground,
-                    onAmbientBackgroundToggle = onAmbientBackgroundToggle,
-                    videoMode = videoMode,
-                    onVideoModeToggle = switchPlaybackMode,
-                    homeModeToggleEnabled = homeModeToggleEnabled,
-                    onHomeModeToggleEnabledChange = onHomeModeToggleEnabledChange,
-                    shortsEnabled = shortsEnabled,
-                    onShortsEnabledToggle = onShortsEnabledToggle,
-                    spotlightHome = spotlightHome,
-                    onSpotlightHomeChange = onSpotlightHomeToggle,
-                    playerStyle = playerStyle,
-                    onPlayerStyleChange = onPlayerStyleChange,
-                    crossfadeEnabled = crossfadeEnabled,
-                    onCrossfadeEnabledToggle = onCrossfadeEnabledToggle,
-                    manualScanEnabled = manualScanEnabled,
-                    onManualScanEnabledToggle = onManualScanEnabledToggle,
-                    onFinish = {
-                        onOnboardingCompleted(true)
-                        navController.navigate("home") {
-                            popUpTo("onboarding") { inclusive = true }
-                            launchSingleTop = true
+            if (!localEdition) {
+                composable("onboarding") {
+                    OnboardingScreen(
+                        currentThemeMode = currentThemeMode,
+                        onThemeModeChange = onThemeModeChange,
+                        loadLocalSongs = loadLocalSongs,
+                        onLoadLocalSongsToggle = onLoadLocalSongsToggle,
+                        ambientBackground = ambientBackground,
+                        onAmbientBackgroundToggle = onAmbientBackgroundToggle,
+                        videoMode = videoMode,
+                        onVideoModeToggle = switchPlaybackMode,
+                        homeModeToggleEnabled = homeModeToggleEnabled,
+                        onHomeModeToggleEnabledChange = onHomeModeToggleEnabledChange,
+                        shortsEnabled = shortsEnabled,
+                        onShortsEnabledToggle = onShortsEnabledToggle,
+                        spotlightHome = spotlightHome,
+                        onSpotlightHomeChange = onSpotlightHomeToggle,
+                        playerStyle = playerStyle,
+                        onPlayerStyleChange = onPlayerStyleChange,
+                        crossfadeEnabled = crossfadeEnabled,
+                        onCrossfadeEnabledToggle = onCrossfadeEnabledToggle,
+                        manualScanEnabled = manualScanEnabled,
+                        onManualScanEnabledToggle = onManualScanEnabledToggle,
+                        onFinish = {
+                            onOnboardingCompleted(true)
+                            navController.navigate("home") {
+                                popUpTo("onboarding") { inclusive = true }
+                                launchSingleTop = true
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
 
             composable("home") {
@@ -1443,7 +1487,7 @@ fun MusicApp(
                 // screen is the blank start.
                 val tasteContext = androidx.compose.ui.platform.LocalContext.current
                 LaunchedEffect(Unit) {
-                    if (!localOnlyMode &&
+                    if (!localEdition && !localOnlyMode &&
                         !com.ivor.ivormusic.data.TasteProfileStore(tasteContext).setupSeen
                     ) {
                         navController.navigate("taste") {
@@ -1462,7 +1506,7 @@ fun MusicApp(
                     inlinePreviews = inlinePreviews &&
                         !(overlayVideo != null && isVideoOverlayExpanded) &&
                         !isShortsOpen,
-                    onWatchAsVideo = moveMusicToVideo,
+                    onWatchAsVideo = if (localEdition) null else moveMusicToVideo,
                     onSongClick = { song ->
                         playerViewModel.playSong(song)
                     },
@@ -1471,24 +1515,24 @@ fun MusicApp(
                     isDarkMode = isDarkMode,
                     onThemeToggle = onThemeToggle,
                     onNavigateToSettings = { navController.navigate("settings") },
-                    onNavigateToDownloads = { navController.navigate("downloads") },
+                    onNavigateToDownloads = { if (!localEdition) navController.navigate("downloads") },
                     onNavigateToStats = { navController.navigate("stats") },
-                    onNavigateToSubscriptions = { navController.navigate("subscriptions") },
+                    onNavigateToSubscriptions = { if (!localEdition) navController.navigate("subscriptions") },
                     onNavigateToUpdate = { navController.navigate("update") },
                     onNavigateToVideoPlayer = { video ->
-                        videoPlayerViewModel.playVideo(video)
+                        if (!localEdition) videoPlayerViewModel.playVideo(video)
                     },
                     onPlayDownloadedVideos = { videos, selected ->
-                        videoPlayerViewModel.playDownloadedVideos(videos, selected)
+                        if (!localEdition) videoPlayerViewModel.playDownloadedVideos(videos, selected)
                     },
                     onPlayDeviceVideos = { videos, selected ->
-                        videoPlayerViewModel.playDeviceVideos(videos, selected)
+                        if (!localEdition) videoPlayerViewModel.playDeviceVideos(videos, selected)
                     },
                     onPlayVideoQueue = { queue ->
-                        videoPlayerViewModel.playQueue(queue)
+                        if (!localEdition) videoPlayerViewModel.playQueue(queue)
                     },
                     onEnqueueVideo = { video, playNext ->
-                        videoPlayerViewModel.enqueueVideo(video, playNext)
+                        if (!localEdition) videoPlayerViewModel.enqueueVideo(video, playNext)
                     },
                     onOpenShorts = openShorts,
                     onOpenChannel = openChannel,
@@ -1499,7 +1543,7 @@ fun MusicApp(
                     playerArtworkColors = playerArtworkColors,
                     videoMode = videoMode,
                     onVideoModeToggle = switchPlaybackMode,
-                    showModeToggle = homeModeToggleEnabled,
+                    showModeToggle = homeModeToggleEnabled && !localEdition,
                     videoHomeConfiguration = videoHomeConfiguration,
                     floatingToolbarState = floatingToolbarState,
                     playerStyle = playerStyle,
@@ -1527,9 +1571,9 @@ fun MusicApp(
                     colorPalette = colorPalette,
                     onNavigateToColorPalette = { navController.navigate("color_palette") },
                     paletteStyle = paletteStyle,
-                    onNavigateToSubscriptions = { navController.navigate("subscriptions") },
-                    onNavigateToNotInterested = { navController.navigate("not_interested") },
-                    onNavigateToTaste = { navController.navigate("taste") },
+                    onNavigateToSubscriptions = { if (!localEdition) navController.navigate("subscriptions") },
+                    onNavigateToNotInterested = { if (!localEdition) navController.navigate("not_interested") },
+                    onNavigateToTaste = { if (!localEdition) navController.navigate("taste") },
                     onNavigateToBackup = { navController.navigate("backup") },
                     onNavigateToReportBug = { navController.navigate("report") },
                     onNavigateToTimeLimit = { navController.navigate("app_time_limit") },
@@ -1708,22 +1752,24 @@ fun MusicApp(
                     onBack = { navController.popBackStack() }
                 )
             }
-            composable(
-                route = "subscriptions",
-                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
-                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
-                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
-                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
-            ) {
-                com.ivor.ivormusic.ui.video.SubscriptionsManagerScreen(
-                    viewModel = homeViewModel,
-                    onBack = { navController.popBackStack() },
-                    // The sign-in dialog lives on the home screen, so a login
-                    // ask from here has to go back for it rather than opening a
-                    // second WebView on top of a settings sub-screen.
-                    onLoginClick = { navController.popBackStack("home", inclusive = false) },
-                    onOpenChannel = openChannel
-                )
+            if (!localEdition) {
+                composable(
+                    route = "subscriptions",
+                    enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                    exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
+                    popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                    popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+                ) {
+                    com.ivor.ivormusic.ui.video.SubscriptionsManagerScreen(
+                        viewModel = homeViewModel,
+                        onBack = { navController.popBackStack() },
+                        // The sign-in dialog lives on the home screen, so a login
+                        // ask from here has to go back for it rather than opening a
+                        // second WebView on top of a settings sub-screen.
+                        onLoginClick = { navController.popBackStack("home", inclusive = false) },
+                        onOpenChannel = openChannel
+                    )
+                }
             }
             composable(
                 route = "backup",
@@ -1736,104 +1782,106 @@ fun MusicApp(
                     onBack = { navController.popBackStack() }
                 )
             }
-            composable(
-                route = "not_interested",
-                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
-                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
-                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
-                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
-            ) {
-                com.ivor.ivormusic.ui.video.NotInterestedScreen(
-                    viewModel = homeViewModel,
-                    onBack = { navController.popBackStack() }
-                )
-            }
-            // A creator's page. The argument is normally a UC id, may be an
-            // @handle/full URL from a shared link, or a video:<id> fallback
-            // when a modern feed card omitted its creator endpoint. The screen
-            // resolves whichever it was given without starting that video.
-            composable(
-                route = "channel/{channelId}",
-                arguments = listOf(
-                    androidx.navigation.navArgument("channelId") {
-                        type = androidx.navigation.NavType.StringType
-                    }
-                ),
-                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
-                exitTransition = { slideOutHorizontally(targetOffsetX = { -it / 3 }) + fadeOut() },
-                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
-                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
-            ) { entry ->
-                val channelArg = entry.arguments?.getString("channelId").orEmpty()
-                com.ivor.ivormusic.ui.channel.ChannelScreen(
-                    channelId = channelArg,
-                    homeViewModel = homeViewModel,
-                    onBack = { navController.popBackStack() },
-                    onPlayVideo = { video -> videoPlayerViewModel.playVideo(video) },
-                    onPlayQueue = { queue -> videoPlayerViewModel.playQueue(queue) },
-                    onOpenShorts = openShorts,
-                    // A channel opened from inside a channel is a new entry, so
-                    // back walks the trail of creators the user actually followed.
-                    onOpenChannel = openChannel,
-                    onEnqueueVideo = { video, playNext ->
-                        videoPlayerViewModel.enqueueVideo(video, playNext)
-                    },
-                    // The sign-in dialog lives on the home screen, so a login ask
-                    // from here goes back for it rather than opening a second
-                    // WebView on top of a detail screen - same rule as the
-                    // subscriptions manager above.
-                    onLoginClick = { navController.popBackStack("home", inclusive = false) },
-                    // The music artist page lives inside the Library tab rather
-                    // than on a route of its own, so the cross-link goes home
-                    // and asks for it; HomeScreen routes to the tab and clears
-                    // the request as it renders.
-                    onOpenMusicArtist = { _, name ->
-                        homeViewModel.requestArtistPage(name)
-                        navController.popBackStack("home", inclusive = false)
-                    }
-                )
-            }
-            composable(
-                route = "downloads",
-                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
-                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
-                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
-                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
-            ) {
-                val downloadedSongs by playerViewModel.downloadedSongs.collectAsState()
-                val downloadedVideos by playerViewModel.downloadedVideos.collectAsState()
-                val downloadProgress by playerViewModel.downloadProgress.collectAsState()
-                com.ivor.ivormusic.ui.downloads.DownloadsScreen(
-                    downloadedSongs = downloadedSongs,
-                    downloadedVideos = downloadedVideos,
-                    activeDownloads = downloadProgress,
-                    onPauseDownload = playerViewModel::pauseDownload,
-                    onResumeDownload = playerViewModel::resumeDownload,
-                    initiallyShowVideos = videoMode,
-                    onBack = { navController.popBackStack() },
-                    onPlaySong = { song ->
-                        playerViewModel.playSong(song)
-                    },
-                    onPlayQueue = { songs, song ->
-                        playerViewModel.playQueue(songs, song)
-                    },
-                    onPlayVideo = { videos, video ->
-                        videoPlayerViewModel.playDownloadedVideos(videos, video)
-                    },
-                    onDeleteDownload = { songId ->
-                        playerViewModel.deleteDownload(songId)
-                    },
-                    onDeleteVideo = { videoId ->
-                        playerViewModel.deleteVideoDownload(videoId)
-                    },
-                    onCancelDownload = { songId ->
-                        playerViewModel.cancelDownload(songId)
-                    },
-                    onRetryDownload = { request ->
-                        playerViewModel.retryDownload(request)
-                    },
-                    onCancelAll = { playerViewModel.cancelAllDownloads() }
-                )
+            if (!localEdition) {
+                composable(
+                    route = "not_interested",
+                    enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                    exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
+                    popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                    popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+                ) {
+                    com.ivor.ivormusic.ui.video.NotInterestedScreen(
+                        viewModel = homeViewModel,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                // A creator's page. The argument is normally a UC id, may be an
+                // @handle/full URL from a shared link, or a video:<id> fallback
+                // when a modern feed card omitted its creator endpoint. The screen
+                // resolves whichever it was given without starting that video.
+                composable(
+                    route = "channel/{channelId}",
+                    arguments = listOf(
+                        androidx.navigation.navArgument("channelId") {
+                            type = androidx.navigation.NavType.StringType
+                        }
+                    ),
+                    enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                    exitTransition = { slideOutHorizontally(targetOffsetX = { -it / 3 }) + fadeOut() },
+                    popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                    popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+                ) { entry ->
+                    val channelArg = entry.arguments?.getString("channelId").orEmpty()
+                    com.ivor.ivormusic.ui.channel.ChannelScreen(
+                        channelId = channelArg,
+                        homeViewModel = homeViewModel,
+                        onBack = { navController.popBackStack() },
+                        onPlayVideo = { video -> videoPlayerViewModel.playVideo(video) },
+                        onPlayQueue = { queue -> videoPlayerViewModel.playQueue(queue) },
+                        onOpenShorts = openShorts,
+                        // A channel opened from inside a channel is a new entry, so
+                        // back walks the trail of creators the user actually followed.
+                        onOpenChannel = openChannel,
+                        onEnqueueVideo = { video, playNext ->
+                            videoPlayerViewModel.enqueueVideo(video, playNext)
+                        },
+                        // The sign-in dialog lives on the home screen, so a login ask
+                        // from here goes back for it rather than opening a second
+                        // WebView on top of a detail screen - same rule as the
+                        // subscriptions manager above.
+                        onLoginClick = { navController.popBackStack("home", inclusive = false) },
+                        // The music artist page lives inside the Library tab rather
+                        // than on a route of its own, so the cross-link goes home
+                        // and asks for it; HomeScreen routes to the tab and clears
+                        // the request as it renders.
+                        onOpenMusicArtist = { _, name ->
+                            homeViewModel.requestArtistPage(name)
+                            navController.popBackStack("home", inclusive = false)
+                        }
+                    )
+                }
+                composable(
+                    route = "downloads",
+                    enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                    exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
+                    popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                    popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+                ) {
+                    val downloadedSongs by playerViewModel.downloadedSongs.collectAsState()
+                    val downloadedVideos by playerViewModel.downloadedVideos.collectAsState()
+                    val downloadProgress by playerViewModel.downloadProgress.collectAsState()
+                    com.ivor.ivormusic.ui.downloads.DownloadsScreen(
+                        downloadedSongs = downloadedSongs,
+                        downloadedVideos = downloadedVideos,
+                        activeDownloads = downloadProgress,
+                        onPauseDownload = playerViewModel::pauseDownload,
+                        onResumeDownload = playerViewModel::resumeDownload,
+                        initiallyShowVideos = videoMode,
+                        onBack = { navController.popBackStack() },
+                        onPlaySong = { song ->
+                            playerViewModel.playSong(song)
+                        },
+                        onPlayQueue = { songs, song ->
+                            playerViewModel.playQueue(songs, song)
+                        },
+                        onPlayVideo = { videos, video ->
+                            videoPlayerViewModel.playDownloadedVideos(videos, video)
+                        },
+                        onDeleteDownload = { songId ->
+                            playerViewModel.deleteDownload(songId)
+                        },
+                        onDeleteVideo = { videoId ->
+                            playerViewModel.deleteVideoDownload(videoId)
+                        },
+                        onCancelDownload = { songId ->
+                            playerViewModel.cancelDownload(songId)
+                        },
+                        onRetryDownload = { request ->
+                            playerViewModel.retryDownload(request)
+                        },
+                        onCancelAll = { playerViewModel.cancelAllDownloads() }
+                    )
+                }
             }
             composable(
                 route = "stats",
@@ -1881,21 +1929,23 @@ fun MusicApp(
                     onBack = { navController.popBackStack() }
                 )
             }
-            composable(
-                route = "taste",
-                enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
-                exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
-                popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
-                popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
-            ) {
-                com.ivor.ivormusic.ui.taste.TasteSetupScreen(
-                    ignoreExisting = false,
-                    onFinished = {
-                        // Home was built from the taste as it stood before.
-                        homeViewModel.loadYouTubeRecommendations(force = true)
-                        navController.popBackStack()
-                    }
-                )
+            if (!localEdition) {
+                composable(
+                    route = "taste",
+                    enterTransition = { slideInHorizontally(initialOffsetX = { it }) + fadeIn() },
+                    exitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() },
+                    popEnterTransition = { slideInHorizontally(initialOffsetX = { -it / 3 }) + fadeIn() },
+                    popExitTransition = { slideOutHorizontally(targetOffsetX = { it }) + fadeOut() }
+                ) {
+                    com.ivor.ivormusic.ui.taste.TasteSetupScreen(
+                        ignoreExisting = false,
+                        onFinished = {
+                            // Home was built from the taste as it stood before.
+                            homeViewModel.loadYouTubeRecommendations(force = true)
+                            navController.popBackStack()
+                        }
+                    )
+                }
             }
             composable(
                 route = "update",
@@ -1946,38 +1996,40 @@ fun MusicApp(
             }
         }
         
-        // This overlay is above the NavHost, so its collapsed bar was drawing
-        // over the full-screen music player, which is inside Home. Both players
-        // surviving a mode switch is deliberate; one of them hovering over the
-        // other's open player is not.
-        val isMusicPlayerExpanded by playerViewModel.isPlayerExpanded.collectAsState()
+        if (!localEdition) {
+            // This overlay is above the NavHost, so its collapsed bar was drawing
+            // over the full-screen music player, which is inside Home. Both players
+            // surviving a mode switch is deliberate; one of them hovering over the
+            // other's open player is not.
+            val isMusicPlayerExpanded by playerViewModel.isPlayerExpanded.collectAsState()
 
-        com.ivor.ivormusic.ui.video.VideoPlayerOverlay(
-            viewModel = videoPlayerViewModel,
-            timedCommentsEnabled = timedCommentsEnabled,
-            showRelatedVideos = showRelatedVideos,
-            onOpenChannel = { channelId ->
-                val leftFrom = navController.currentBackStackEntry?.id
-                val fromComments = videoPlayerViewModel.isLeavingComments
-                openChannel(channelId)
-                if (fromComments) commentsReturnEntryId = leftFrom
-            },
-            onListenAsMusic = moveVideoToMusic,
-            hostBottomChrome = videoMiniBottomChrome,
-            hostChromeFollowOffsetPx = videoMiniFollowOffsetPx,
-            miniBarHidden = isMusicPlayerExpanded
-        )
+            com.ivor.ivormusic.ui.video.VideoPlayerOverlay(
+                viewModel = videoPlayerViewModel,
+                timedCommentsEnabled = timedCommentsEnabled,
+                showRelatedVideos = showRelatedVideos,
+                onOpenChannel = { channelId ->
+                    val leftFrom = navController.currentBackStackEntry?.id
+                    val fromComments = videoPlayerViewModel.isLeavingComments
+                    openChannel(channelId)
+                    if (fromComments) commentsReturnEntryId = leftFrom
+                },
+                onListenAsMusic = moveVideoToMusic,
+                hostBottomChrome = videoMiniBottomChrome,
+                hostChromeFollowOffsetPx = videoMiniFollowOffsetPx,
+                miniBarHidden = isMusicPlayerExpanded
+            )
 
-        // Shorts sit above everything, including the video player overlay. The
-        // host remains available because the setting hides only Home's shelf;
-        // the shared launch contract above decides between this swipe player
-        // and the ordinary video player for every other surface.
-        com.ivor.ivormusic.ui.shorts.ShortsPlayerOverlay(
-            viewModel = shortsPlayerViewModel,
-            hiddenActions = shortsHiddenActions,
-            onOpenChannel = openChannel,
-            homeViewModel = homeViewModel
-        )
+            // Shorts sit above everything, including the video player overlay. The
+            // host remains available because the setting hides only Home's shelf;
+            // the shared launch contract above decides between this swipe player
+            // and the ordinary video player for every other surface.
+            com.ivor.ivormusic.ui.shorts.ShortsPlayerOverlay(
+                viewModel = shortsPlayerViewModel,
+                hiddenActions = shortsHiddenActions,
+                onOpenChannel = openChannel,
+                homeViewModel = homeViewModel
+            )
+        }
 
         // Standby owns the whole window while it is open, so it sits above
         // both players and Shorts; its offer sits just under it.
@@ -2000,7 +2052,7 @@ fun MusicApp(
         // options sheet. Download requests carry the chosen song through the
         // PlayerViewModel so a non-playing row works even when no mini player
         // exists to host UI of its own.
-        pendingSongDownload?.let {
+        pendingSongDownload?.takeUnless { localEdition }?.let {
             com.ivor.ivormusic.ui.downloads.SongDownloadSheet(
                 song = it,
                 onConfirm = playerViewModel::confirmPendingSongDownload,

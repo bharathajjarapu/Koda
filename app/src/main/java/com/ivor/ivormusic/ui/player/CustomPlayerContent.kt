@@ -82,7 +82,17 @@ fun CustomPlayerSheetContent(
     val activeId by store.activeId.collectAsState()
     val fallbackName = stringResource(R.string.ps_style_classic)
     val fallback = remember(fallbackName) { PlayerLayoutPresets.build(LayoutPreset.CLASSIC, fallbackName) }
-    val layout = PlayerLayoutStore.active(layouts, activeId) ?: fallback
+    val savedLayout = PlayerLayoutStore.active(layouts, activeId) ?: fallback
+    val layout = remember(savedLayout) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            savedLayout.copy(blocks = savedLayout.blocks.filterNot {
+                it.kind == LayoutBlockKind.BUTTON &&
+                    (it.action == LayoutAction.RADIO || it.action == LayoutAction.DOWNLOAD)
+            })
+        } else {
+            savedLayout
+        }
+    }
 
     val currentSong by viewModel.currentSong.collectAsState()
     val currentQueue by viewModel.currentQueue.collectAsState()
@@ -137,7 +147,9 @@ fun CustomPlayerSheetContent(
                 showLyrics = !showLyrics
             }
             LayoutAction.SLEEP_TIMER -> sleepTimer.open()
-            LayoutAction.RADIO -> viewModel.currentSong.value?.let { viewModel.playSongRadio(it) }
+            LayoutAction.RADIO -> if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                viewModel.currentSong.value?.let { viewModel.playSongRadio(it) }
+            } else Unit
             LayoutAction.STANDBY -> viewModel.openStandby()
             LayoutAction.OPTIONS -> showOptions = true
             LayoutAction.COLLAPSE -> onCollapse()

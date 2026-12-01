@@ -245,33 +245,35 @@ internal fun HomeNavigationSettingsPage(
         item {
             SettingsSection(title = stringResource(R.string.cz_section_opening)) {
                 SettingsCard {
-                    val tabs = com.ivor.ivormusic.data.StartTab.entries
-                    SettingsChoiceRow(
-                        icon = Icons.Rounded.Home,
-                        title = stringResource(R.string.cz_start_screen),
-                        subtitle = stringResource(R.string.cz_start_screen_sub),
-                        labels = listOf(
-                            stringResource(R.string.cz_start_last),
-                            stringResource(R.string.tab_home),
-                            stringResource(R.string.tab_search),
-                            stringResource(R.string.tab_library)
-                        ),
-                        selectedIndex = tabs.indexOf(navigation.startTab),
-                        onSelect = { navPrefs.setHomeNavigation(navigation.copy(startTab = tabs[it])) }
-                    )
-                    val modes = com.ivor.ivormusic.data.StartMode.entries
-                    SettingsChoiceRow(
-                        icon = Icons.Rounded.VideoLibrary,
-                        title = stringResource(R.string.cz_start_mode),
-                        subtitle = stringResource(R.string.cz_start_mode_sub),
-                        labels = listOf(
-                            stringResource(R.string.cz_start_last),
-                            stringResource(R.string.cz_start_mode_music),
-                            stringResource(R.string.cz_start_mode_video)
-                        ),
-                        selectedIndex = modes.indexOf(navigation.startMode),
-                        onSelect = { navPrefs.setHomeNavigation(navigation.copy(startMode = modes[it])) }
-                    )
+                    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                        val tabs = com.ivor.ivormusic.data.StartTab.entries
+                        SettingsChoiceRow(
+                            icon = Icons.Rounded.Home,
+                            title = stringResource(R.string.cz_start_screen),
+                            subtitle = stringResource(R.string.cz_start_screen_sub),
+                            labels = listOf(
+                                stringResource(R.string.cz_start_last),
+                                stringResource(R.string.tab_home),
+                                stringResource(R.string.tab_search),
+                                stringResource(R.string.tab_library)
+                            ),
+                            selectedIndex = tabs.indexOf(navigation.startTab),
+                            onSelect = { navPrefs.setHomeNavigation(navigation.copy(startTab = tabs[it])) }
+                        )
+                        val modes = com.ivor.ivormusic.data.StartMode.entries
+                        SettingsChoiceRow(
+                            icon = Icons.Rounded.VideoLibrary,
+                            title = stringResource(R.string.cz_start_mode),
+                            subtitle = stringResource(R.string.cz_start_mode_sub),
+                            labels = listOf(
+                                stringResource(R.string.cz_start_last),
+                                stringResource(R.string.cz_start_mode_music),
+                                stringResource(R.string.cz_start_mode_video)
+                            ),
+                            selectedIndex = modes.indexOf(navigation.startMode),
+                            onSelect = { navPrefs.setHomeNavigation(navigation.copy(startMode = modes[it])) }
+                        )
+                    }
                     SettingsToggleRow(
                         icon = Icons.Rounded.Keyboard,
                         title = stringResource(R.string.cz_search_keyboard),
@@ -287,7 +289,7 @@ internal fun HomeNavigationSettingsPage(
 
         // What music Home and the Library show (#373). Your playlists, and
         // the last Library tab left on, cannot be switched off.
-        item {
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) item {
             SettingsSection(title = stringResource(R.string.cz_section_home_sections)) {
                 SettingsCard {
                     com.ivor.ivormusic.data.HomeSection.entries.forEach { section ->
@@ -346,7 +348,7 @@ internal fun HomeNavigationSettingsPage(
             }
         }
 
-        item {
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) item {
             SettingsSection(title = stringResource(R.string.cz_section_top_bar)) {
                 SettingsCard {
                     SettingsToggleRow(
@@ -372,31 +374,33 @@ internal fun HomeNavigationSettingsPage(
         item {
             SettingsSection(title = stringResource(R.string.cz_section_home_layout)) {
                 SettingsCard {
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Home,
-                        title = stringResource(R.string.sp_spotlight_home),
-                        subtitle = if (spotlightHome) {
-                            "Shortcut grid, quick picks and artwork shelves"
-                        } else {
-                            "Classic Home with a hero and carousels"
-                        },
-                        enabled = spotlightHome,
-                        onToggle = onSpotlightHomeToggle,
-                        explanation = stringResource(R.string.si_spotlight)
-                    )
-                    // The toggle alone changed the whole Home screen blind.
-                    // These schematics show what each layout is before it is
-                    // chosen, and tapping one is the same choice as the switch.
-                    PreviewToggleCards(
-                        leftLabel = stringResource(R.string.sp_home_classic),
-                        rightLabel = stringResource(R.string.sp_home_spotlight),
-                        rightSelected = spotlightHome,
-                        onSelect = onSpotlightHomeToggle,
-                        leftPreview = { HomeClassicPreview() },
-                        rightPreview = { HomeSpotlightPreview() }
-                    )
+                    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Home,
+                            title = stringResource(R.string.sp_spotlight_home),
+                            subtitle = if (spotlightHome) {
+                                "Shortcut grid, quick picks and artwork shelves"
+                            } else {
+                                "Classic Home with a hero and carousels"
+                            },
+                            enabled = spotlightHome,
+                            onToggle = onSpotlightHomeToggle,
+                            explanation = stringResource(R.string.si_spotlight)
+                        )
+                        // The toggle alone changed the whole Home screen blind.
+                        // These schematics show what each layout is before it is
+                        // chosen, and tapping one is the same choice as the switch.
+                        PreviewToggleCards(
+                            leftLabel = stringResource(R.string.sp_home_classic),
+                            rightLabel = stringResource(R.string.sp_home_spotlight),
+                            rightSelected = spotlightHome,
+                            onSelect = onSpotlightHomeToggle,
+                            leftPreview = { HomeClassicPreview() },
+                            rightPreview = { HomeSpotlightPreview() }
+                        )
 
-                    SettingsDivider()
+                        SettingsDivider()
+                    }
 
                     SettingsToggleRow(
                         icon = Icons.Rounded.Dashboard,
@@ -1065,7 +1069,7 @@ internal fun PlayerSettingsPage(
             )
         }
 
-        item {
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) item {
             SettingsSection(title = stringResource(R.string.sp_motion_artwork)) {
                 SettingsCard {
                     SettingsToggleRow(
@@ -1211,7 +1215,10 @@ internal fun PlaybackSettingsPage(
     // in the title.
     var showingWifi by remember { mutableStateOf(true) }
 
-    SettingsDetailScaffold(title = stringResource(R.string.settings_playback_and_quality), onBack = onBack) {
+    SettingsDetailScaffold(
+        title = stringResource(if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) R.string.sp_playback else R.string.settings_playback_and_quality),
+        onBack = onBack
+    ) {
         item {
             SettingsSection(title = stringResource(R.string.sp_playback)) {
                 SettingsCard {
@@ -1334,33 +1341,35 @@ internal fun PlaybackSettingsPage(
                         explanation = stringResource(R.string.si_normalize)
                     )
 
-                    SettingsDivider()
+                    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                        SettingsDivider()
 
-                    SettingsToggleRow(
-                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                        title = stringResource(R.string.sp_auto_load_queue),
-                        subtitle = stringResource(R.string.sp_auto_load_queue_sub),
-                        enabled = autoLoadQueue,
-                        onToggle = onAutoLoadQueueToggle,
-                        explanation = stringResource(R.string.si_auto_queue)
-                    )
+                        SettingsToggleRow(
+                            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                            title = stringResource(R.string.sp_auto_load_queue),
+                            subtitle = stringResource(R.string.sp_auto_load_queue_sub),
+                            enabled = autoLoadQueue,
+                            onToggle = onAutoLoadQueueToggle,
+                            explanation = stringResource(R.string.si_auto_queue)
+                        )
 
-                    SettingsDivider()
+                        SettingsDivider()
 
-                    // Reads and writes its own snapshot, like Pitch below: the
-                    // player reads the preference fresh when it adds songs.
-                    val queueContext = androidx.compose.ui.platform.LocalContext.current
-                    val queuePrefs = androidx.compose.runtime.remember(queueContext) {
-                        com.ivor.ivormusic.data.ThemePreferences(queueContext)
+                        // Reads and writes its own snapshot, like Pitch below: the
+                        // player reads the preference fresh when it adds songs.
+                        val queueContext = androidx.compose.ui.platform.LocalContext.current
+                        val queuePrefs = androidx.compose.runtime.remember(queueContext) {
+                            com.ivor.ivormusic.data.ThemePreferences(queueContext)
+                        }
+                        val skipRecent by queuePrefs.queueSkipRecent.collectAsState()
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.History,
+                            title = stringResource(R.string.sp_queue_skip_recent),
+                            subtitle = stringResource(R.string.sp_queue_skip_recent_sub),
+                            enabled = skipRecent,
+                            onToggle = queuePrefs::setQueueSkipRecent
+                        )
                     }
-                    val skipRecent by queuePrefs.queueSkipRecent.collectAsState()
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.History,
-                        title = stringResource(R.string.sp_queue_skip_recent),
-                        subtitle = stringResource(R.string.sp_queue_skip_recent_sub),
-                        enabled = skipRecent,
-                        onToggle = queuePrefs::setQueueSkipRecent
-                    )
 
                     SettingsDivider()
 
@@ -1402,6 +1411,8 @@ internal fun PlaybackSettingsPage(
                 }
             }
         }
+
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@SettingsDetailScaffold
 
         item {
             SettingsSection(title = stringResource(R.string.sp_integrations)) {
@@ -2717,7 +2728,7 @@ internal fun NotificationsSettingsPage(
     onBack: () -> Unit
 ) {
     SettingsDetailScaffold(title = stringResource(R.string.settings_notifications), onBack = onBack) {
-        item {
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) item {
             SettingsSection(title = stringResource(R.string.sp_new_uploads)) {
                 SettingsCard {
                     // Off by default and opt-in here: it is a battery-and-
@@ -2754,7 +2765,7 @@ internal fun NotificationsSettingsPage(
             }
         }
 
-        if (uploadNotificationsEnabled && followedChannels.isNotEmpty()) {
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && uploadNotificationsEnabled && followedChannels.isNotEmpty()) {
             item {
                 SettingsSection(title = stringResource(R.string.sp_channels)) {
                     SettingsCard {
@@ -2785,17 +2796,20 @@ internal fun NotificationsSettingsPage(
         }
 
         item {
-            SettingsSection(title = stringResource(R.string.sp_live_updates)) {                SettingsCard {
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Bolt,
-                        title = stringResource(R.string.sp_live_download_updates),
-                        subtitle = stringResource(R.string.sp_live_download_updates_sub),
-                        enabled = liveDownloadUpdates,
-                        onToggle = onLiveDownloadUpdatesToggle,
-                        explanation = stringResource(R.string.si_live_download)
-                    )
+            SettingsSection(title = stringResource(R.string.sp_live_updates)) {
+                SettingsCard {
+                    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Bolt,
+                            title = stringResource(R.string.sp_live_download_updates),
+                            subtitle = stringResource(R.string.sp_live_download_updates_sub),
+                            enabled = liveDownloadUpdates,
+                            onToggle = onLiveDownloadUpdatesToggle,
+                            explanation = stringResource(R.string.si_live_download)
+                        )
 
-                    SettingsDivider()
+                        SettingsDivider()
+                    }
 
                     SettingsToggleRow(
                         icon = Icons.Rounded.GraphicEq,
@@ -2809,7 +2823,7 @@ internal fun NotificationsSettingsPage(
                     // Promotion is a request the system can refuse. When the
                     // user has revoked it at the OS level the toggles above are
                     // a lie, so surface the way to fix it.
-                    if ((liveDownloadUpdates || livePlaybackUpdates) && !canPostPromoted) {
+                    if ((livePlaybackUpdates || (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && liveDownloadUpdates)) && !canPostPromoted) {
                         SettingsDivider()
                         SettingsRow(
                             icon = Icons.Rounded.Security,
@@ -2843,21 +2857,23 @@ internal fun LocalLibrarySettingsPage(
         item {
             SettingsSection(title = stringResource(R.string.sp_device_music)) {
                 SettingsCard {
-                    SettingsToggleRow(
-                        icon = Icons.Rounded.Folder,
-                        title = stringResource(R.string.sp_load_local_songs),
-                        subtitle = if (loadLocalSongs) {
-                            "Shows songs from your device"
-                        } else {
-                            "YouTube Music only"
-                        },
-                        enabled = loadLocalSongs,
-                        onToggle = onLoadLocalSongsToggle,
-                        explanation = stringResource(R.string.si_load_local_songs)
-                    )
+                    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                        SettingsToggleRow(
+                            icon = Icons.Rounded.Folder,
+                            title = stringResource(R.string.sp_load_local_songs),
+                            subtitle = if (loadLocalSongs) {
+                                "Shows songs from your device"
+                            } else {
+                                "YouTube Music only"
+                            },
+                            enabled = loadLocalSongs,
+                            onToggle = onLoadLocalSongsToggle,
+                            explanation = stringResource(R.string.si_load_local_songs)
+                        )
+                    }
 
                     AnimatedVisibility(
-                        visible = loadLocalSongs,
+                        visible = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION || loadLocalSongs,
                         enter = fadeIn(tween(200)) + slideInVertically(
                             initialOffsetY = { -it / 4 },
                             animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
@@ -2865,7 +2881,7 @@ internal fun LocalLibrarySettingsPage(
                         exit = fadeOut(tween(150))
                     ) {
                         Column {
-                            SettingsDivider()
+                            if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) SettingsDivider()
                             SettingsRow(
                                 icon = Icons.Rounded.FolderOff,
                                 title = stringResource(R.string.sp_excluded_folders),

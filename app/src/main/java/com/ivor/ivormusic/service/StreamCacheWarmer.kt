@@ -51,6 +51,7 @@ internal class StreamCacheWarmer(
     }
 
     fun warm(videoId: String, uri: Uri?) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         if (!ThemePreferences.isPlaybackPreloadEnabled(context)) return
         val factory = cacheFactory() ?: return
         if (!cacheEnabled() || uri == null) return

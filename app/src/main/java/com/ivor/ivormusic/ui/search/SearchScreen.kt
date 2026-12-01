@@ -297,7 +297,9 @@ fun SearchScreen(
 
     // Pasted YouTube link handling: when the query is a URL, resolve it into
     // a directly playable result instead of running a text search.
-    val parsedLink = remember(query) { YouTubeLinkParser.parse(query) }
+    val parsedLink = remember(query) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) null else YouTubeLinkParser.parse(query)
+    }
     var linkState by remember { mutableStateOf<LinkLookupState>(LinkLookupState.Idle) }
     var linkRetryToken by remember { mutableIntStateOf(0) }
 

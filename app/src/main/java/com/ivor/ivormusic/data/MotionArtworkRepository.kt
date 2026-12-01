@@ -39,6 +39,7 @@ internal class MotionArtworkRepository(context: Context) {
 
     /** An ordered fallback chain for the surface to work down, or empty when there is no cover. */
     suspend fun resolve(song: Song, quality: MotionArtworkQuality): List<String> = withContext(Dispatchers.IO) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@withContext emptyList()
         lock.withLock {
             val track = MotionArtworkResolver.Track(song.title, song.artist, song.album, song.duration)
             val key = Key(track, quality)

@@ -257,7 +257,11 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
      */
     fun loadPlaylistMembership(song: Song) {
         viewModelScope.launch { playlistRepository.refreshPlaylists() }
-        if (song.source == com.ivor.ivormusic.data.SongSource.YOUTUBE) playlistMembership.load(song.id)
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION &&
+            song.source == com.ivor.ivormusic.data.SongSource.YOUTUBE
+        ) {
+            playlistMembership.load(song.id)
+        }
     }
 
     /** Tick or untick [song] in a playlist from the picker. */
@@ -269,7 +273,9 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
                 else playlistRepository.removeSongFromPlaylist(playlistId, song.id)
                 return@launch
             }
-            if (song.source != com.ivor.ivormusic.data.SongSource.YOUTUBE) return@launch
+            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION ||
+                song.source != com.ivor.ivormusic.data.SongSource.YOUTUBE
+            ) return@launch
             playlistMembership.record(playlistId, song.id, contains)
             val ok = if (contains) {
                 youTubeRepository.addToYouTubePlaylist(playlistId, song.id, music = true)
@@ -293,6 +299,7 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
 
     /** Fetch the user's YouTube playlists for the Add to Playlist sheet (once per session). */
     fun loadYouTubePlaylistsForSheet() {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         if (_youtubeAddablePlaylists.value.isNotEmpty() || !youTubeRepository.isLoggedIn()) return
         viewModelScope.launch {
             _youtubeAddablePlaylists.value = youTubeRepository.getUserPlaylists()
@@ -393,6 +400,12 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
         if (_currentSong.value != null) return
         if ((controller?.mediaItemCount ?: 0) > 0) return
 
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            // Let the service admit device tracks before publishing the queue.
+            requestServiceRestore()
+            return
+        }
+
         viewModelScope.launch {
             val session = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 playbackSessionRepository.load()
@@ -424,13 +437,16 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
             if (song.duration > 0) _duration.value = song.duration
             updateCurrentSongLikedStatus()
 
-            controller?.sendCustomCommand(
-                androidx.media3.session.SessionCommand(MusicService.CMD_RESTORE_PLAYBACK, android.os.Bundle.EMPTY),
-                android.os.Bundle.EMPTY,
-            )
-
+            requestServiceRestore()
             fetchLyrics(song)
         }
+    }
+
+    private fun requestServiceRestore() {
+        controller?.sendCustomCommand(
+            androidx.media3.session.SessionCommand(MusicService.CMD_RESTORE_PLAYBACK, android.os.Bundle.EMPTY),
+            android.os.Bundle.EMPTY,
+        )
     }
 
     /**
@@ -592,7 +608,12 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
                 }
 
                 override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-                    if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) followTimelineOrder()
+                    if (reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) return
+                    if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && !isPlayerCleared) {
+                        // The service may restore a queue the UI hasn't loaded.
+                        controller?.let(::rebuildEmptyQueueFromController)
+                    }
+                    followTimelineOrder()
                 }
 
                 override fun onRepeatModeChanged(repeatMode: Int) {
@@ -683,7 +704,9 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
                                 if (isActive && (_isPlaying.value || controller?.playWhenReady == true)) {
                                     lastRecordedSongId = currentSongId
                                     recentSongIds += currentSongId
-                                    youTubeRepository.reportPlayback(currentSongId)
+                                    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                                        youTubeRepository.reportPlayback(currentSongId)
+                                    }
                                     // The local listening history is written by
                                     // the service (ListeningRecorder), which
                                     // also records while this screen is gone and
@@ -701,7 +724,8 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
                         val currentIndex = controller?.currentMediaItemIndex ?: 0
                         val songsLeft = totalItems - currentIndex - 1
 
-                        if (songsLeft < 5 && !_isLoadingMore.value &&
+                        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION &&
+                            songsLeft < 5 && !_isLoadingMore.value &&
                             themePreferences.isAutoLoadQueueEnabled()
                         ) {
                              KLog.d("PlayerViewModel", "Auto-Queue: $songsLeft songs left, loading more...")
@@ -745,27 +769,7 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
         _shuffleModeEnabled.value = ctrl.shuffleModeEnabled
         _repeatMode.value = ctrl.repeatMode
 
-        // Rebuild queue from MediaSession
-        val itemCount = ctrl.mediaItemCount
-        if (itemCount > 0 && _currentQueue.value.isEmpty()) {
-            val queueItems = mutableListOf<MusicQueueItem>()
-            for (i in 0 until itemCount) {
-                val mediaItem = ctrl.getMediaItemAt(i)
-                extractSongFromMediaItem(mediaItem)?.let { song ->
-                    queueItems.add(
-                        MusicQueueItem(
-                            id = mediaItem.mediaMetadata.extras
-                                ?.getString(EXTRA_QUEUE_ITEM_ID)
-                                ?: java.util.UUID.randomUUID().toString(),
-                            song = song
-                        )
-                    )
-                }
-            }
-            if (queueItems.isNotEmpty()) {
-                _currentQueue.value = queueItems
-            }
-        }
+        rebuildEmptyQueueFromController(ctrl)
         
         // Sync current song
         val currentMediaItem = ctrl.currentMediaItem
@@ -788,6 +792,28 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
         }
         
         KLog.d("PlayerViewModel", "Synced state: playing=${_isPlaying.value}, song=${_currentSong.value?.title}, queue=${_currentQueue.value.size} items")
+    }
+
+    private fun rebuildEmptyQueueFromController(ctrl: MediaController) {
+        val itemCount = ctrl.mediaItemCount
+        if (itemCount <= 0 || _currentQueue.value.isNotEmpty()) return
+        val queueItems = mutableListOf<MusicQueueItem>()
+        for (i in 0 until itemCount) {
+            val mediaItem = ctrl.getMediaItemAt(i)
+            extractSongFromMediaItem(mediaItem)?.let { song ->
+                queueItems.add(
+                    MusicQueueItem(
+                        id = mediaItem.mediaMetadata.extras
+                            ?.getString(EXTRA_QUEUE_ITEM_ID)
+                            ?: java.util.UUID.randomUUID().toString(),
+                        song = song
+                    )
+                )
+            }
+        }
+        if (queueItems.isNotEmpty()) {
+            _currentQueue.value = queueItems
+        }
     }
     
     /**
@@ -972,6 +998,7 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
      * not cached, so opening the tab again tries again.
      */
     suspend fun relatedSongsFor(song: Song): List<Song> {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return emptyList()
         if (song.source != com.ivor.ivormusic.data.SongSource.YOUTUBE) return emptyList()
         if (themePreferences.isLocalOnlyModeEnabled()) return emptyList()
         synchronized(relatedSongsCache) { relatedSongsCache[song.id] }?.let { return it }
@@ -1000,6 +1027,7 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
             return
         }
 
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         playQueue(listOf(song))
 
         radioJob?.cancel()
@@ -1112,7 +1140,7 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
      * Load more recommendations from YouTube Music and add to queue.
      */
     fun loadMoreRecommendations() {
-        if (_isLoadingMore.value) return
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION || _isLoadingMore.value) return
 
         loadMoreJob = viewModelScope.launch {
             _isLoadingMore.value = true
@@ -1708,6 +1736,7 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
 
     /** Resolve the album behind a YouTube song id (one music /next call). */
     suspend fun getSongAlbumRef(videoId: String): com.ivor.ivormusic.data.SongAlbumRef? {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return null
         return try {
             youTubeRepository.getSongAlbumRef(videoId)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1718,6 +1747,7 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
     }
 
     fun toggleDownload(song: Song) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
         if (downloadRepository.isDownloaded(song.id)) {
             viewModelScope.launch {
                 downloadRepository.deleteDownload(song.id)
@@ -1918,7 +1948,8 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
                 // Local lyrics are always checked first. Local-only mode only
                 // disables the provider fallback; it must not disable files
                 // already stored on the device.
-                allowRemote = !themePreferences.isLocalOnlyModeEnabled()
+                allowRemote = !com.ivor.ivormusic.BuildConfig.LOCAL_EDITION &&
+                    !themePreferences.isLocalOnlyModeEnabled()
             )
             // Belt and braces for the same race: only apply the result if
             // this is still the song on screen.
@@ -2007,7 +2038,9 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
             val isLocal = playlistRepository.userPlaylists.value.any { it.id == playlistId }
             if (isLocal) {
                 playlistRepository.addSongToPlaylist(playlistId, song)
-            } else if (song.source == com.ivor.ivormusic.data.SongSource.YOUTUBE) {
+            } else if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION &&
+                song.source == com.ivor.ivormusic.data.SongSource.YOUTUBE
+            ) {
                 // YouTube playlist target: the song id is the videoId
                 youTubeRepository.addToYouTubePlaylist(playlistId, song.id, music = true)
             }

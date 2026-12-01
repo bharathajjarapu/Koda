@@ -175,6 +175,13 @@ fun KodaProfileScreen(
     }
     val artistPhotos = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     LaunchedEffect(topArtistNames) {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            for (name in topArtistNames) {
+                val url = com.ivor.ivormusic.data.ArtistInfoRepository.photoUrl(context, name)
+                if (url != null) artistPhotos[name] = url
+            }
+            return@LaunchedEffect
+        }
         val cache = com.ivor.ivormusic.data.ArtistPhotoCache(context)
         val missing = mutableListOf<String>()
         for (name in topArtistNames) {

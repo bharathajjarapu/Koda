@@ -30,9 +30,9 @@ import java.util.LinkedHashMap
  */
 class LyricsRepository internal constructor(
     context: Context? = null,
-    private val http: LyricsHttpClient = LyricsHttpClient(),
-    private val wordProviders: List<RemoteLyricsProvider> = defaultWordLyricsProviders(http),
-    private val fallbackProviders: List<RemoteLyricsProvider> = defaultFallbackLyricsProviders(http),
+    http: LyricsHttpClient? = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) null else LyricsHttpClient(),
+    private val wordProviders: List<RemoteLyricsProvider> = http?.let(::defaultWordLyricsProviders).orEmpty(),
+    private val fallbackProviders: List<RemoteLyricsProvider> = http?.let(::defaultFallbackLyricsProviders).orEmpty(),
     private val localLyricsSource: LocalLyricsSource =
         context?.let(LocalLyricsSource::forContext) ?: LocalLyricsSource(),
     private val configurationSource: () -> LyricsConfiguration =
@@ -58,6 +58,7 @@ class LyricsRepository internal constructor(
 
     suspend fun fetchLyrics(song: Song, allowRemote: Boolean = true): LyricsResult = withContext(Dispatchers.IO) {
         localLyricsSource.find(song)?.let { return@withContext it }
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@withContext LyricsResult.NotFound
         val configuration = configurationSource().normalized()
         if (!allowRemote || !configuration.remoteEnabled || song.title.isBlank()) return@withContext LyricsResult.NotFound
 

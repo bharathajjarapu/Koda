@@ -107,6 +107,7 @@ fun PlaylistAddSongsScreen(
     /** The selection was written; count is how many songs landed. */
     onDone: (Int) -> Unit
 ) {
+    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
     val recentlyPlayed by viewModel.recentlyPlayed.collectAsState()
     val likedSongs by viewModel.likedSongs.collectAsState()
     val deviceSongs by viewModel.songs.collectAsState()
@@ -147,9 +148,11 @@ fun PlaylistAddSongsScreen(
             searching = false
             return@LaunchedEffect
         }
-        searching = true
-        delay(SEARCH_SETTLE_MS)
-        results = viewModel.searchYouTube(trimmed).distinctBy { it.id }
+        if (!localEdition) {
+            searching = true
+            delay(SEARCH_SETTLE_MS)
+            results = viewModel.searchYouTube(trimmed).distinctBy { it.id }
+        }
         searchedQuery = trimmed
         endReached = false
         searching = false
@@ -158,7 +161,7 @@ fun PlaylistAddSongsScreen(
 
     // The next page once the end of the results is in view.
     LaunchedEffect(searchedQuery) {
-        if (searchedQuery.isEmpty()) return@LaunchedEffect
+        if (localEdition || searchedQuery.isEmpty()) return@LaunchedEffect
         snapshotFlow {
             val info = listState.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -173,7 +176,8 @@ fun PlaylistAddSongsScreen(
         }
     }
 
-    fun offered(song: Song) = targetIsLocal || song.source == SongSource.YOUTUBE
+    fun offered(song: Song) = if (localEdition) song.source == SongSource.LOCAL
+        else targetIsLocal || song.source == SongSource.YOUTUBE
 
     val recents = remember(recentlyPlayed, targetIsLocal) { recentlyPlayed.filter(::offered) }
     // A liked song that was also just played is listed once, under recents.
@@ -186,8 +190,9 @@ fun PlaylistAddSongsScreen(
         if (!targetIsLocal || searchedQuery.isEmpty()) emptyList()
         else deviceSongs.asSequence().filter {
             it.title.contains(searchedQuery, ignoreCase = true) ||
-                it.artist.contains(searchedQuery, ignoreCase = true)
-        }.take(DEVICE_MATCHES_SHOWN).toList()
+                it.artist.contains(searchedQuery, ignoreCase = true) ||
+                (localEdition && it.album.contains(searchedQuery, ignoreCase = true))
+        }.take(if (localEdition) Int.MAX_VALUE else DEVICE_MATCHES_SHOWN).toList()
     }
     val onlineResults = remember(results, deviceMatches) {
         val shown = deviceMatches.mapTo(HashSet()) { it.id }
@@ -243,7 +248,9 @@ fun PlaylistAddSongsScreen(
                 TextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text(stringResource(R.string.addsongs_search_hint)) },
+                    placeholder = {
+                        Text(stringResource(if (localEdition) R.string.search_placeholder_music else R.string.addsongs_search_hint))
+                    },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     trailingIcon = if (query.isNotEmpty()) {
                         {

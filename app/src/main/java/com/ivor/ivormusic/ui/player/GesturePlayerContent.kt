@@ -692,33 +692,35 @@ internal fun GesturePlayerToolbar(
                     )
                 }
                 
-                // Download button (or local indicator)
-                if (isLocalOriginal) {
-                    IconButton(onClick = {}) {
-                        Icon(
-                            imageVector = Icons.Rounded.Smartphone,
-                            contentDescription = "Local File"
-                        )
-                    }
-                } else {
-                    IconToggleButton(
-                        checked = isDownloaded,
-                        onCheckedChange = { onToggleDownload() }
-                    ) {
-                        if (isDownloading) {
-                            CircularWavyProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = primaryColor
-                            )
-                        } else {
+                if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                    // Download button (or local indicator)
+                    if (isLocalOriginal) {
+                        IconButton(onClick = {}) {
                             Icon(
-                                imageVector = if (isDownloaded) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
-                                contentDescription = if (isDownloaded) "Downloaded" else "Download"
+                                imageVector = Icons.Rounded.Smartphone,
+                                contentDescription = "Local File"
                             )
+                        }
+                    } else {
+                        IconToggleButton(
+                            checked = isDownloaded,
+                            onCheckedChange = { onToggleDownload() }
+                        ) {
+                            if (isDownloading) {
+                                CircularWavyProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = primaryColor
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isDownloaded) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
+                                    contentDescription = if (isDownloaded) "Downloaded" else "Download"
+                                )
+                            }
                         }
                     }
                 }
-                
+
                 // Sleep timer
                 IconButton(onClick = onSleepTimerClick) {
                     Icon(
@@ -1514,7 +1516,7 @@ private fun GestureQueueView(
                     }
 
                     // Load More Button with expressive shape morphing
-                    item(key = "gesture_queue_load_more") {
+                    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) item(key = "gesture_queue_load_more") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()

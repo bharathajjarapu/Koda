@@ -14,6 +14,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.ivor.ivormusic.data.PlaylistDisplayItem
+import com.ivor.ivormusic.data.PlaylistRepository
 import com.ivor.ivormusic.data.Song
 import com.ivor.ivormusic.data.SongRepository
 import com.ivor.ivormusic.data.SongSource
@@ -23,10 +24,12 @@ import com.ivor.ivormusic.data.YouTubeRepository
 import com.ivor.ivormusic.util.KLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.LinkedHashMap
 
@@ -61,6 +64,8 @@ internal class MusicBrowseTree(
     songCache: MediaBrowseCache<String, List<Song>>? = null,
     localSongCache: MediaBrowseCache<String, List<Song>>? = null,
 ) {
+    private val localPlaylists by lazy { PlaylistRepository(context) }
+
     private val browseSongs: MediaBrowseCache<String, List<Song>> = songCache ?: MediaBrowseCache(ioScope,
         ttlForValue = { if (it.isEmpty()) 15_000L else 5 * 60 * 1000L },
         onUpdated = { id, songs ->
@@ -207,12 +212,14 @@ internal class MusicBrowseTree(
 
     /** A song the tree has already loaded, without touching the network. */
     fun cachedSong(videoId: String): Song? {
-        return (browseSongs.values() + localBrowseSongs.values()).asSequence()
-            .flatten().firstOrNull { it.id == videoId }
+        val local = localBrowseSongs.values()
+        val rows = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) local else browseSongs.values() + local
+        return rows.asSequence().flatten().firstOrNull { it.id == videoId }
     }
 
     /** A single playable id looked up across every store the tree serves. */
     suspend fun findSong(mediaId: String): Song? {
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return deviceSongsById()[mediaId]
         cachedSong(mediaId)?.let { return it }
         downloadedSongs().firstOrNull { it.id == mediaId }?.let { return it }
         likedSongs().firstOrNull { it.id == mediaId }?.let { return it }
@@ -222,22 +229,36 @@ internal class MusicBrowseTree(
             .firstOrNull { it.id == mediaId }
     }
 
-    suspend fun searchSongs(query: String): List<Song> =
-        if (query.isBlank()) emptyList() else browseSongs.get("SEARCH:${query.trim()}") {
-            youtube().search(query.trim())
+    suspend fun searchSongs(query: String): List<Song> {
+        val term = query.trim()
+        if (term.isEmpty()) return emptyList()
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            return deviceSongs().filter {
+                "${it.title} ${it.artist}".contains(term, ignoreCase = true) ||
+                    "${it.artist} ${it.title}".contains(term, ignoreCase = true)
+            }
         }
+        return browseSongs.get("SEARCH:$term") { youtube().search(term) }
+    }
 
     fun toBrowseItem(song: Song): MediaItem {
+        val extras = contentStyleExtras(LIST_ITEM, LIST_ITEM).apply {
+            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                song.filePath?.let { putString(EXTRA_SONG_FILE_PATH, it) }
+                song.lyricsUri?.let { putString(EXTRA_SONG_LYRICS_URI, it.toString()) }
+            }
+        }
         val builder = MediaItem.Builder()
             .setMediaId(song.id)
             .setMediaMetadata(MediaMetadata.Builder()
                 .setTitle(song.title)
                 .setArtist(song.artist)
                 .setAlbumTitle(song.album)
+                .setLocalSongTags(song)
                 .setDurationMs(song.duration.takeIf { it > 0L })
                 .setArtworkUri(song.thumbnailUrl?.toArtworkUri()
-                    ?: song.albumArtUri)
-                .setExtras(contentStyleExtras(LIST_ITEM, LIST_ITEM))
+                    ?: song.albumArtUri.forSessionArtwork())
+                .setExtras(extras)
                 .setIsBrowsable(false)
                 .setIsPlayable(true)
                 .build())
@@ -312,11 +333,13 @@ internal class MusicBrowseTree(
      * under Library so recommendations and playlists are not silently dropped.
      * Opening the root or Library itself never needs the network.
      */
-    private fun rootItems(): ImmutableList<MediaItem> = ImmutableList.of(
-        browsableCategoryItem("LIBRARY", "Library"),
-        browsableCategoryItem("RECOMMENDED", "Recommended"),
-        browsableCategoryItem("PLAYLISTS", "Playlists"),
-    )
+    private fun rootItems(): ImmutableList<MediaItem> = ImmutableList.copyOf(buildList<MediaItem> {
+        add(browsableCategoryItem("LIBRARY", "Library"))
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            add(browsableCategoryItem("RECOMMENDED", "Recommended"))
+        }
+        add(browsableCategoryItem("PLAYLISTS", "Playlists"))
+    })
 
     private fun libraryItems(): ImmutableList<MediaItem> = ImmutableList.of(
         browsableCategoryItem("DOWNLOADS", "Downloaded", "Offline"),
@@ -348,24 +371,58 @@ internal class MusicBrowseTree(
 
     private suspend fun childrenOf(parentId: String): List<MediaItem> = when (parentId) {
         "LIBRARY" -> libraryItems()
-        "RECOMMENDED" -> browseSongs.get(parentId) {
-            youtube().getRecommendations()
-        }.map(::toBrowseItem)
+        "RECOMMENDED" -> if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            emptyList()
+        } else {
+            browseSongs.get(parentId) { youtube().getRecommendations() }.map(::toBrowseItem)
+        }
         "PLAYLISTS" -> playlistsForBrowse().map(::playlistEntry)
-        "DOWNLOADS" -> downloadedSongs().map(::toBrowseItem)
-        "LIKED" -> likedSongs().map(::toBrowseItem)
+        "DOWNLOADS" -> downloadedSongs()
+            .filter { !com.ivor.ivormusic.BuildConfig.LOCAL_EDITION || it.isDeviceSong() }
+            .map(::toBrowseItem)
+        "LIKED" -> deviceBackedRows(likedSongs()).map(::toBrowseItem)
         "RECENT" -> localBrowseSongs.get(parentId) { recentlyPlayedSongs() }.map(::toBrowseItem)
         "LOCAL_SONGS" -> localBrowseSongs.get(parentId) { localDeviceSongs() }.map(::toBrowseItem)
         else -> {
             require(parentId.startsWith("PLAYLIST_")) { "Unknown browse parent" }
-            browseSongs.get(parentId) {
-                youtube().getPlaylist(parentId.removePrefix("PLAYLIST_"))
-            }.map(::toBrowseItem)
+            val playlistId = parentId.removePrefix("PLAYLIST_")
+            val songs = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                val rows = localPlaylistRows().firstOrNull { it.id == playlistId }?.songs.orEmpty()
+                deviceBackedRows(rows)
+            } else {
+                browseSongs.get(parentId) { youtube().getPlaylist(playlistId) }
+            }
+            songs.map(::toBrowseItem)
         }
     }
 
-    private suspend fun playlistsForBrowse(): List<PlaylistDisplayItem> =
-        browsePlaylists.get("PLAYLISTS") { youtube().getUserPlaylists() }
+    private suspend fun localPlaylistRows() = withContext(Dispatchers.IO) { localPlaylists.userPlaylists.value }
+
+    private suspend fun playlistsForBrowse(): List<PlaylistDisplayItem> {
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+            return browsePlaylists.get("PLAYLISTS") { youtube().getUserPlaylists() }
+        }
+        val deviceSongs = deviceSongsById()
+        return localPlaylistRows().mapNotNull { playlist ->
+            val songs = playlist.songs.mapNotNull { deviceSongs[it.id] }
+            if (songs.isEmpty()) null else playlist.copy(songs = songs).toDisplayItem()
+        }
+    }
+
+    private suspend fun deviceBackedRows(rows: List<Song>): List<Song> {
+        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION || rows.isEmpty()) return rows
+        val deviceSongs = deviceSongsById()
+        return rows.mapNotNull { deviceSongs[it.id] }
+    }
+
+    private suspend fun deviceSongsById(): Map<String, Song> = deviceSongs().associateBy(Song::id)
+
+    private suspend fun deviceSongs(): List<Song> =
+        (localBrowseSongs.get("LOCAL_SONGS") { localDeviceSongs() } + downloadedSongs())
+            .filter { it.isDeviceSong() }
+            .distinctBy(Song::id)
+
+    private fun Song.isDeviceSong(): Boolean = source == SongSource.LOCAL && uri.isDeviceMediaUri()
 
     private fun playlistEntry(playlist: PlaylistDisplayItem): MediaItem {
         val playlistId = playlist.url.substringAfter("list=")
@@ -382,28 +439,32 @@ internal class MusicBrowseTree(
             .build()
     }
 
-    /**
-     * Listening history as playable songs, newest first, deduplicated so a
-     * song played ten times appears once. Device-local plays are skipped:
-     * history stores ids but not their content URIs, and a local id pushed
-     * through YouTube stream resolution just dead-ends.
-     */
+    /** History stores ids without local URIs, so join it to the device library in Koda Local. */
     private suspend fun recentlyPlayedSongs(): List<Song> =
         try {
-            statsRepository().loadHistory()
-                .filter { it.source == SongSource.YOUTUBE }
-                .distinctBy { it.songId }
-                .take(RECENTLY_PLAYED_LIMIT)
-                .map { entry ->
-                    Song.fromYouTube(
-                        videoId = entry.songId,
-                        title = entry.title,
-                        artist = entry.artist,
-                        album = entry.album,
-                        duration = entry.duration,
-                        thumbnailUrl = entry.thumbnailUrl
-                    )
-                }
+            val history = statsRepository().loadHistory()
+            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                val deviceSongs = deviceSongsById()
+                history.asSequence()
+                    .mapNotNull { deviceSongs[it.songId] }
+                    .distinctBy(Song::id)
+                    .take(RECENTLY_PLAYED_LIMIT)
+                    .toList()
+            } else {
+                history.filter { it.source == SongSource.YOUTUBE }
+                    .distinctBy { it.songId }
+                    .take(RECENTLY_PLAYED_LIMIT)
+                    .map { entry ->
+                        Song.fromYouTube(
+                            videoId = entry.songId,
+                            title = entry.title,
+                            artist = entry.artist,
+                            album = entry.album,
+                            duration = entry.duration,
+                            thumbnailUrl = entry.thumbnailUrl
+                        )
+                    }
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -414,10 +475,11 @@ internal class MusicBrowseTree(
     private suspend fun localDeviceSongs(): List<Song> =
         try {
             val prefs = preferences()
-            songRepository().getSongs(
+            val songs = songRepository().getSongs(
                 excludedFolders = prefs.excludedFolders.value,
                 manualScan = prefs.manualScanEnabled.value
             )
+            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) songs.filter { it.isDeviceSong() } else songs
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -434,7 +496,7 @@ internal class MusicBrowseTree(
      * mean the field is absent.
      */
     private fun String?.toArtworkUri(): Uri? =
-        this?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+        this?.takeIf { it.isNotBlank() }?.let(Uri::parse).forSessionArtwork()
 
     /**
      * Content style hints tell Auto how to render each item: as a grid or a

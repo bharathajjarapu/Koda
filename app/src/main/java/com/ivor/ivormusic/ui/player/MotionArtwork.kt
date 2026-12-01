@@ -77,6 +77,7 @@ internal fun PlayerArtwork(
 
 @Composable
 internal fun rememberMotionArtworkSession(song: Song, active: Boolean): MotionArtworkSession? {
+    if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return null
     val context = LocalContext.current.applicationContext
     val preferences = remember(context) { ThemePreferences(context) }
     val enabled by preferences.motionArtwork.collectAsState()

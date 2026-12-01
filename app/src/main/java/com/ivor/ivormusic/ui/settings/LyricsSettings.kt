@@ -65,26 +65,30 @@ internal fun LyricsSettingsPage(
                     showChevron = true
                 )
             }
-            Spacer(Modifier.height(12.dp))
-            SettingsCard {
-                SettingsToggleRow(
-                    icon = Icons.Rounded.Cloud,
-                    title = stringResource(R.string.lyrics_remote),
-                    subtitle = stringResource(R.string.lyrics_remote_sub),
-                    enabled = configuration.remoteEnabled,
-                    onToggle = { onChange(configuration.copy(remoteEnabled = it)) }
-                )
-            }
-            Spacer(Modifier.height(24.dp))
-            SettingsSection(title = stringResource(R.string.lyrics_provider_order)) {
-                Text(
-                    stringResource(R.string.lyrics_drag_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
-                )
+            if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
+                Spacer(Modifier.height(12.dp))
+                SettingsCard {
+                    SettingsToggleRow(
+                        icon = Icons.Rounded.Cloud,
+                        title = stringResource(R.string.lyrics_remote),
+                        subtitle = stringResource(R.string.lyrics_remote_sub),
+                        enabled = configuration.remoteEnabled,
+                        onToggle = { onChange(configuration.copy(remoteEnabled = it)) }
+                    )
+                }
+                Spacer(Modifier.height(24.dp))
+                SettingsSection(title = stringResource(R.string.lyrics_provider_order)) {
+                    Text(
+                        stringResource(R.string.lyrics_drag_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+                    )
+                }
             }
         }
+        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@SettingsDetailScaffold
+
         itemsIndexed(order, key = { _, provider -> provider }) { index, provider ->
             val enabled = provider !in configuration.disabledProviders
             val preferred = enabled && provider == firstEnabled && configuration.remoteEnabled

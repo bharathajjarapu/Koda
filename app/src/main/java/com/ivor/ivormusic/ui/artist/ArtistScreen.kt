@@ -79,6 +79,7 @@ import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.runtime.collectAsState
@@ -107,7 +108,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -121,6 +124,8 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import com.ivor.ivormusic.R
+import com.ivor.ivormusic.data.ArtistInfo
+import com.ivor.ivormusic.data.ArtistInfoRepository
 import com.ivor.ivormusic.data.ArtistPage
 import com.ivor.ivormusic.data.PlaylistDisplayItem
 import com.ivor.ivormusic.data.SimilarArtist
@@ -318,6 +323,21 @@ fun ArtistScreen(
      */
     onOpenChannel: ((channelId: String) -> Unit)? = null
 ) {
+    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
+    val context = LocalContext.current
+    val candidateSongs = if (localEdition && songs.isEmpty() && viewModel != null) {
+        viewModel.songs.collectAsState().value
+    } else {
+        songs
+    }
+    val deviceMatches = remember(artistName, candidateSongs) {
+        candidateSongs.filter {
+            it.source == SongSource.LOCAL && it.artist.equals(artistName, ignoreCase = true)
+        }
+    }
+    val online = if (localEdition && viewModel != null) viewModel.isOnline.collectAsState().value else true
+    var localInfo by remember(artistName, online) { mutableStateOf<ArtistInfo?>(null) }
+
     // Theme colors
     val backgroundColor = MaterialTheme.colorScheme.background
     val cardColor = MaterialTheme.colorScheme.surfaceContainer
@@ -326,14 +346,15 @@ fun ArtistScreen(
     val primaryColor = MaterialTheme.colorScheme.primary
 
     // State for fetched songs
-    var artistSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var loadedSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
+    val artistSongs = if (localEdition) deviceMatches else loadedSongs
     var fetchedAlbums by remember { mutableStateOf<List<PlaylistDisplayItem>>(emptyList()) }
     var fetchedSingles by remember { mutableStateOf<List<PlaylistDisplayItem>>(emptyList()) }
     // The full artist page behind the lists above: bio, monthly audience,
     // banner, similar artists and featured playlists. Null for local-library
     // artists, which never reach the network.
     var artistPage by remember { mutableStateOf<ArtistPage?>(null) }
-    var isLoading by remember { mutableStateOf(true) }
+    var isLoading by remember { mutableStateOf(!localEdition) }
     var isLoadingMore by remember { mutableStateOf(false) }
     var canLoadMoreRemote by remember { mutableStateOf(true) }
     var visibleSongCount by remember { mutableIntStateOf(20) }
@@ -345,7 +366,8 @@ fun ArtistScreen(
     // the overview can be the curated page the design asks for without losing
     // any of the list's tools. Closed by a change of artist, like the sort.
     var showAllSongs by remember(artistName, artistId) { mutableStateOf(false) }
-    var hasLocalSongs by remember { mutableStateOf(false) }
+    var legacyDevicePage by remember { mutableStateOf(false) }
+    val hasLocalSongs = localEdition || legacyDevicePage
     // This artist's files on the device, kept alongside the streamed page when
     // one resolved, so opening an artist from a local song still shows them.
     var deviceSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
@@ -361,19 +383,18 @@ fun ArtistScreen(
 
     // Fetch songs - first check local files, then fetch from internet
     LaunchedEffect(artistName, artistId, songs) {
+        if (localEdition) {
+            visibleSongCount = 20
+            return@LaunchedEffect
+        }
         isLoading = true
         visibleSongCount = 20
-        artistSongs = emptyList()
+        loadedSongs = emptyList()
         fetchedAlbums = emptyList()
         fetchedSingles = emptyList()
         artistPage = null
 
-        // Only genuinely local files take the offline path. Liked/downloaded
-        // YouTube songs shouldn't block fetching the full artist page.
-        val localArtistSongs = songs.filter {
-            it.artist.equals(artistName, ignoreCase = true) &&
-                    it.source == SongSource.LOCAL
-        }
+        val localArtistSongs = deviceMatches
 
         channelHeader = null
         resolvedChannelId = null
@@ -403,16 +424,16 @@ fun ArtistScreen(
             val (id, page) = streamedForLocal
             resolvedChannelId = id
             artistPage = page
-            artistSongs = page.songs
+            loadedSongs = page.songs
             fetchedAlbums = page.albums
             fetchedSingles = page.singles
-            hasLocalSongs = false
+            legacyDevicePage = false
             isLoading = false
         } else if (localArtistSongs.isNotEmpty()) {
             // Offline, unmatched or unknown: the device page, as before.
-            artistSongs = localArtistSongs
+            loadedSongs = localArtistSongs
             deviceSongs = emptyList()
-            hasLocalSongs = true
+            legacyDevicePage = true
             // Local albums are derived automatically below
             isLoading = false
         } else if (viewModel != null) {
@@ -430,20 +451,26 @@ fun ArtistScreen(
                 // identity block; the page keeps them split for the sections.
                 val page = viewModel.getArtistPage(resolvedId)
                 artistPage = page
-                artistSongs = page?.songs.orEmpty()
+                loadedSongs = page?.songs.orEmpty()
                 fetchedAlbums = page?.albums.orEmpty()
                 fetchedSingles = page?.singles.orEmpty()
             }
             // Fallback: plain name search if the artist page gave nothing
-            if (artistSongs.isEmpty()) {
-                artistSongs = viewModel.searchArtistSongs(artistName)
+            if (loadedSongs.isEmpty()) {
+                loadedSongs = viewModel.searchArtistSongs(artistName)
             }
-            hasLocalSongs = false
+            legacyDevicePage = false
             isLoading = false
         } else {
-            artistSongs = emptyList()
-            hasLocalSongs = false
+            loadedSongs = emptyList()
+            legacyDevicePage = false
             isLoading = false
+        }
+    }
+
+    LaunchedEffect(artistName, online) {
+        if (localEdition && online && viewModel?.hasNetworkConnection() != false) {
+            localInfo = ArtistInfoRepository.info(context, artistName)
         }
     }
 
@@ -453,6 +480,7 @@ fun ArtistScreen(
     // screen makes it: without it a musician has a tick on one side of the app
     // and none on the other.
     LaunchedEffect(resolvedChannelId) {
+        if (localEdition) return@LaunchedEffect
         val id = resolvedChannelId ?: return@LaunchedEffect
         channelHeader = viewModel?.getChannelHeader(id)
     }
@@ -494,6 +522,8 @@ fun ArtistScreen(
     val canSeeAllSongs = artistSongs.size > popularSongs.size ||
             (!hasLocalSongs && viewModel != null)
 
+    val artistBio = (if (localEdition) localInfo?.bio else artistPage?.bio?.takeUnless { hasLocalSongs })
+        ?.takeIf { it.isNotBlank() }
     val displayName = artistPage?.name?.takeIf { it.isNotBlank() && !isUnknownArtist(it) }
         ?: artistName.takeIf { !isUnknownArtist(it) }
         ?: stringResource(R.string.unknown_artist)
@@ -513,9 +543,11 @@ fun ArtistScreen(
     // The hero's picture, best first: the immersive photo the artist page
     // carries; the channel avatar, which is a photo of the same person; the
     // cover of something they made, which is every local-library artist.
-    val heroFallback = remember(channelHeader, artistSongs) {
+    val heroFallback = remember(channelHeader, artistSongs, localInfo?.photoUrl) {
         val avatar = channelHeader?.avatarUrl?.takeIf { it.isNotBlank() }
-        if (avatar != null) {
+        if (localEdition) {
+            localInfo?.photoUrl to null
+        } else if (avatar != null) {
             avatar to googleImageAtSize(avatar, HERO_FALLBACK_PX)
         } else {
             artistSongs.firstNotNullOfOrNull { song ->
@@ -532,7 +564,7 @@ fun ArtistScreen(
         if (artistSongs.isNotEmpty()) onShuffleQueue(artistSongs)
     }
     val radioSeed = artistSongs.firstOrNull { it.source == SongSource.YOUTUBE }
-    val startRadio: (() -> Unit)? = if (radioSeed != null && viewModel != null) {
+    val startRadio: (() -> Unit)? = if (!localEdition && radioSeed != null && viewModel != null) {
         {
             scope.launch {
                 val radio = viewModel.getRadioSongs(radioSeed.id)
@@ -547,13 +579,13 @@ fun ArtistScreen(
         if (arrangedSongs.size > visibleSongCount) {
             // Show more from the list already fetched
             visibleSongCount += 20
-        } else if (viewModel != null && !hasLocalSongs && !isLoadingMore) {
+        } else if (!localEdition && viewModel != null && !hasLocalSongs && !isLoadingMore) {
             // Load more from YouTube
             scope.launch {
                 isLoadingMore = true
                 val moreSongs = viewModel.loadMoreResults(artistName)
                 if (moreSongs.isNotEmpty()) {
-                    artistSongs = (artistSongs + moreSongs).distinctBy { it.id }
+                    loadedSongs = (loadedSongs + moreSongs).distinctBy { it.id }
                     visibleSongCount += 20
                 } else {
                     canLoadMoreRemote = false
@@ -567,12 +599,12 @@ fun ArtistScreen(
     // this artist, read by the recommendations and listed in the Library.
     // Nothing is sent to YouTube, so it needs no account. An artist that is
     // only an unknown tag on some files has nothing to follow.
-    val followContext = androidx.compose.ui.platform.LocalContext.current
-    val tasteStore = remember(followContext) { com.ivor.ivormusic.data.TasteProfileStore(followContext) }
+    val tasteStore = remember(context) { com.ivor.ivormusic.data.TasteProfileStore(context) }
     val tasteProfile by tasteStore.profile.collectAsState()
     val canFollow = !isUnknownArtist(artistPage?.name ?: artistName)
     val followArtist = com.ivor.ivormusic.data.TasteArtist(
-        id = (resolvedChannelId ?: artistId).orEmpty().takeIf { it.startsWith("UC") }.orEmpty(),
+        id = (resolvedChannelId ?: artistId).orEmpty()
+            .takeIf { !localEdition && it.startsWith("UC") }.orEmpty(),
         name = displayName,
         thumbnailUrl = heroFallback.second ?: heroFallback.first
     )
@@ -663,7 +695,7 @@ fun ArtistScreen(
                         // ========== ACTIONS ==========
                         // On the sheet rather than over the photo, so the photo
                         // carries only the name - the reference's whole point.
-                        val channelId = resolvedChannelId
+                        val channelId = resolvedChannelId.takeUnless { localEdition }
                         val showChannelLink = onOpenChannel != null && channelId != null
                         if (artistSongs.isNotEmpty() || showChannelLink) {
                             item(key = "actions") {
@@ -713,7 +745,6 @@ fun ArtistScreen(
                         // The top of the discography, open rows as the
                         // reference draws them. "See all" opens the whole list
                         // with its sort and filter.
-                        val wideBio = artistPage?.bio?.takeIf { !hasLocalSongs && it.isNotBlank() }
                         if (artistWide && popularSongs.isNotEmpty()) {
                             item(key = "popular_about") {
                                 Row(
@@ -738,14 +769,15 @@ fun ArtistScreen(
                                             )
                                         }
                                     }
-                                    if (wideBio != null) {
+                                    if (artistBio != null) {
                                         Column(modifier = Modifier.weight(0.42f)) {
                                             ArtistSectionHeader(title = stringResource(R.string.ar_section_about))
                                             ArtistBioCard(
-                                                bio = wideBio,
+                                                bio = artistBio,
                                                 cardColor = cardColor,
                                                 textColor = textColor,
                                                 primaryColor = primaryColor,
+                                                wikipediaUrl = localInfo?.wikipediaUrl,
                                                 modifier = Modifier.padding(end = ARTIST_GUTTER)
                                             )
                                         }
@@ -934,10 +966,9 @@ fun ArtistScreen(
                         // The immersive header's biography, collapsed: a
                         // thousand-plus character bio open by default would
                         // bury the music it describes.
-                        val artistBio = artistPage?.bio
                         // Already beside Popular on a wide pane.
                         val bioShownBeside = artistWide && popularSongs.isNotEmpty()
-                        if (!hasLocalSongs && !artistBio.isNullOrBlank() && !bioShownBeside) {
+                        if (artistBio != null && !bioShownBeside) {
                             item(key = "about_header") {
                                 ArtistSectionHeader(title = stringResource(R.string.ar_section_about))
                             }
@@ -947,6 +978,7 @@ fun ArtistScreen(
                                     cardColor = cardColor,
                                     textColor = textColor,
                                     primaryColor = primaryColor,
+                                    wikipediaUrl = localInfo?.wikipediaUrl,
                                     modifier = Modifier.padding(horizontal = ARTIST_GUTTER)
                                 )
                             }
@@ -1728,6 +1760,7 @@ private fun ArtistBioCard(
     textColor: Color,
     primaryColor: Color,
     modifier: Modifier = Modifier,
+    wikipediaUrl: String? = null,
 ) {
     var expanded by remember(bio) { mutableStateOf(false) }
     Surface(
@@ -1763,6 +1796,12 @@ private fun ArtistBioCard(
                 fontWeight = FontWeight.SemiBold,
                 color = primaryColor
             )
+            if (wikipediaUrl != null) {
+                val uriHandler = LocalUriHandler.current
+                TextButton(onClick = { runCatching { uriHandler.openUri(wikipediaUrl) } }) {
+                    Text("Wikipedia")
+                }
+            }
         }
     }
 }

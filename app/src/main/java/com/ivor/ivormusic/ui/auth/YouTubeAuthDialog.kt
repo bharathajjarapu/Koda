@@ -49,6 +49,7 @@ fun YouTubeAuthDialog(
     onAuthSuccess: () -> Unit,
     addAsNewProfile: Boolean = false
 ) {
+    if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return
     val context = LocalContext.current
     val sessionManager = SessionManager(context)
     val accountSwitcher = AccountSwitcher(context)
