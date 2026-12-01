@@ -3040,4 +3040,6 @@
     <string name="cpl_delete">Delete</string>
     <string name="cpl_delete_title">Delete \u201c%1$s\u201d?</string>
     <string name="cpl_delete_body">This layout will be gone for good. If it is in use, the player switches to another.</string>
+    <string name="local_lyric_access_title">Lyric files</string>
+    <string name="local_lyric_access_body">Allow access to all files so Koda Local can read .lrc and .txt lyrics saved next to your songs. Lyrics stored inside the song file work without it.</string>
 </resources>

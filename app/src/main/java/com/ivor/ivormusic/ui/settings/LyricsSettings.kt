@@ -65,6 +65,19 @@ internal fun LyricsSettingsPage(
                     showChevron = true
                 )
             }
+            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && com.ivor.ivormusic.util.LyricFileAccess.missing()) {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                Spacer(Modifier.height(12.dp))
+                SettingsCard {
+                    SettingsRow(
+                        icon = Icons.AutoMirrored.Rounded.Notes,
+                        title = stringResource(R.string.local_lyric_access_title),
+                        subtitle = stringResource(R.string.local_lyric_access_body),
+                        onClick = { com.ivor.ivormusic.util.LyricFileAccess.request(context) },
+                        showChevron = true
+                    )
+                }
+            }
             if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
                 Spacer(Modifier.height(12.dp))
                 SettingsCard {
