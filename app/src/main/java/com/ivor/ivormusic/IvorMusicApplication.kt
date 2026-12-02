@@ -56,7 +56,9 @@ class IvorMusicApplication : Application(), ImageLoaderFactory {
                         if (!request.url.isHttps || request.url.host !in ArtistInfoRepository.ALLOWED_HOSTS) {
                             throw IOException("Image host is not allowed in Local Edition")
                         }
-                        chain.proceed(request)
+                        chain.proceed(
+                            request.newBuilder().header("User-Agent", ArtistInfoRepository.USER_AGENT).build()
+                        )
                     }
                     .build()
             }

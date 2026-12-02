@@ -29,7 +29,12 @@ object ArtistInfoRepository {
     val ALLOWED_HOSTS: Set<String> =
         setOf("musicbrainz.org", "www.wikidata.org", "en.wikipedia.org", "upload.wikimedia.org")
 
+    /** Wikimedia refuses OkHttp's default User-Agent (403); both lookups and photos send this. */
+    val USER_AGENT = "KodaLocal/${BuildConfig.VERSION_NAME} (https://github.com/ivorisnoob/Koda)"
+
     private const val MUSICBRAINZ = "musicbrainz.org"
+    private const val MUSICBRAINZ_ATTEMPTS = 3
+    private const val MAX_RETRY_WAIT_MS = 5_000L
     private const val WIKIPEDIA = "en.wikipedia.org"
     private const val WIKIMEDIA_UPLOAD = "upload.wikimedia.org"
     private const val DAY_MS = 24 * 60 * 60 * 1000L
@@ -151,7 +156,7 @@ object ArtistInfoRepository {
             .build()
         val artist = getJson(search)?.optJSONArray("artists")?.optJSONObject(0) ?: return null
         val matchedName = artist.string("name") ?: return null
-        if (artist.optInt("score") < 90 || !matchedName.equals(name, ignoreCase = true)) return null
+        if (artist.optInt("score") < 90 || matchedName.comparable() != name.comparable()) return null
         val mbid = artist.string("id")?.takeIf(mbidPattern::matches) ?: return null
 
         val relations = getJson("https://musicbrainz.org/ws/2/artist/$mbid?inc=url-rels&fmt=json".toHttpUrl())
@@ -196,25 +201,43 @@ object ArtistInfoRepository {
 
     private suspend fun getJson(url: HttpUrl): JSONObject? {
         if (url.host != MUSICBRAINZ) return requestJson(url)
-        return musicBrainzLock.withLock {
-            val waitMs = lastMusicBrainzCallAt + 1_000L - SystemClock.elapsedRealtime()
-            if (waitMs > 0) delay(waitMs)
-            lastMusicBrainzCallAt = SystemClock.elapsedRealtime()
-            requestJson(url)
+        // MusicBrainz sheds load with a 503 and "Retry-After: 1"; one such answer
+        // should not cost the artist page its photo and bio.
+        var attempt = 1
+        while (true) {
+            try {
+                return musicBrainzLock.withLock {
+                    val readyAt = maxOf(lastMusicBrainzCallAt + 1_000L, retryAfterByHost[MUSICBRAINZ] ?: 0L)
+                    val waitMs = readyAt - SystemClock.elapsedRealtime()
+                    if (waitMs > MAX_RETRY_WAIT_MS) throw IOException("MusicBrainz asked for a long pause")
+                    if (waitMs > 0) delay(waitMs)
+                    lastMusicBrainzCallAt = SystemClock.elapsedRealtime()
+                    requestJson(url)
+                }
+            } catch (e: BusyException) {
+                if (++attempt > MUSICBRAINZ_ATTEMPTS) throw e
+            }
         }
     }
 
+    private class BusyException : IOException("Artist metadata host is busy")
+
     private fun requestJson(url: HttpUrl): JSONObject? {
         val request = Request.Builder().url(url)
-            .header("User-Agent", "KodaLocal/${BuildConfig.VERSION_NAME} (https://github.com/ivorisnoob/Koda)")
+            .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json")
             .build()
         return client.newCall(request).execute().use { response ->
             if (response.code == 404) return@use null
+            if (response.code == 429 || response.code == 503) throw BusyException()
             if (!response.isSuccessful) throw IOException("Artist metadata HTTP ${response.code}")
             JSONObject(response.body?.string().orEmpty())
         }
     }
+
+    /** MusicBrainz writes "Shankar–Ehsaan–Loy" and "Guns N’ Roses"; tags usually type the ASCII marks. */
+    private fun String.comparable(): String =
+        lowercase().replace(Regex("[\u2010-\u2015]"), "-").replace(Regex("[\u2018\u2019]"), "'")
 
     private fun JSONObject.string(key: String): String? =
         if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
