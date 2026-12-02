@@ -1,6 +1,7 @@
 package com.ivor.ivormusic.data
 
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -53,6 +54,41 @@ class LocalLyricsFormatsTest {
         assertEquals("Local TXT", result.provider)
         assertEquals(LyricsSyncType.PLAIN, result.syncType)
         assertEquals(LrcLine(-1L, "[00:01.00]Literal text"), result.lines.single())
+    }
+
+    @Test
+    fun plainLyricsOpeningOnASectionHeaderStillParse() {
+        val parsed = LyricsParser.parseLocal("[Verse 1]\nFirst line\n[ar:Someone]\nSecond line")!!
+
+        assertEquals(LyricsSyncType.PLAIN, parsed.syncType)
+        assertEquals(listOf("[Verse 1]", "First line", "Second line"), parsed.lines.map { it.text })
+        assertNull(LyricsParser.parseLocal("[00:01.00]"))
+    }
+
+    @Test
+    fun readsOpusCommentsAcrossPages() {
+        fun le(value: Int) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value).array()
+        fun comment(text: String) = text.toByteArray().let { le(it.size) + it }
+        // Ogg pages carry at most 255 segments; split the packet so it crosses a page.
+        fun pages(packet: ByteArray): ByteArray {
+            val lacing = List(packet.size / 255) { 255 } + (packet.size % 255)
+            return lacing.chunked(255).fold(ByteArray(0) to 0) { (out, offset), chunk ->
+                val size = chunk.sum()
+                val header = "OggS".toByteArray() + ByteArray(22) + byteArrayOf(chunk.size.toByte()) +
+                    ByteArray(chunk.size) { chunk[it].toByte() }
+                (out + header + packet.copyOfRange(offset, offset + size)) to offset + size
+            }.first
+        }
+        val cover = "METADATA_BLOCK_PICTURE=" + "x".repeat(70_000)
+        val tags = "OpusTags".toByteArray() + comment("vendor") + le(3) +
+            comment(cover) + comment("TITLE=Song") + comment("lyrics=[00:01.00]Hello")
+        val stream = pages(ByteArray(19)) + pages(tags)
+
+        val comments = LocalLyricsSource.opusComments(stream.inputStream())!!
+
+        assertEquals("lyrics" to "[00:01.00]Hello", comments.last())
+        assertEquals(3, comments.size)
+        assertNull(LocalLyricsSource.opusComments(ByteArray(40).inputStream()))
     }
 
     @Test

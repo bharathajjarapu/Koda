@@ -16,9 +16,14 @@ import org.jaudiotagger.tag.id3.ID3v24Frames
 import org.jaudiotagger.tag.id3.Id3SupportingTag
 import org.jaudiotagger.tag.id3.framebody.FrameBodySYLT
 import org.jaudiotagger.tag.vorbiscomment.VorbisCommentTag
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.EOFException
 import java.io.File
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Collections
 import java.util.LinkedHashMap
 
@@ -121,7 +126,7 @@ internal class LocalLyricsSource(
     private fun parseSidecar(file: File, extension: String): LyricsResult.Success? {
         val content = readSidecar(file) ?: return null
         val parsed = if (extension == "txt") LyricsParser.parseUnsyncedText(content)
-        else LyricsParser.parse(content)
+        else LyricsParser.parseLocal(content)
         return parsed?.toResult("Local ${extension.uppercase()}")
     }
 
@@ -226,6 +231,7 @@ internal class LocalLyricsSource(
         const val MAX_SIDECAR_BYTES = 2L * 1024L * 1024L
         const val MAX_EMBEDDED_LYRICS_CHARS = 2 * 1024 * 1024
         const val MAX_CACHED_DIRECTORIES = 8
+        private const val MAX_OPUS_TAGS_BYTES = 32 * 1024 * 1024
         val SIDECAR_EXTENSIONS = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
             listOf("lrc", "ttml", "txt")
         } else {
@@ -236,10 +242,18 @@ internal class LocalLyricsSource(
         private fun isReadableFile(file: File): Boolean = file.isFile && file.canRead()
 
         private fun parseEmbeddedText(content: String?): ParsedLyrics? =
-            content?.takeIf { it.length <= MAX_EMBEDDED_LYRICS_CHARS }?.let(LyricsParser::parse)
+            content?.takeIf { it.length <= MAX_EMBEDDED_LYRICS_CHARS }?.let(LyricsParser::parseLocal)
 
         private fun readEmbeddedLyrics(audioFile: File): ParsedLyrics? {
             if (!isReadableFile(audioFile)) return null
+            if (audioFile.extension.equals("opus", ignoreCase = true)) {
+                val comments = audioFile.inputStream().use(::opusComments) ?: return null
+                fun field(key: String) = comments.firstOrNull { it.first.equals(key, ignoreCase = true) }?.second
+                return parseEmbeddedText(field("LYRICS"))
+                    ?: field("UNSYNCEDLYRICS")
+                        ?.takeIf { it.length <= MAX_EMBEDDED_LYRICS_CHARS }
+                        ?.let(LyricsParser::parseUnsyncedText)
+            }
             val tag = AudioFileIO.read(audioFile).tag ?: return null
             if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
                 return parseEmbeddedText(tag.getFirst(FieldKey.LYRICS))
@@ -273,6 +287,50 @@ internal class LocalLyricsSource(
             return comments?.getFirst("UNSYNCEDLYRICS")
                 ?.takeIf { it.length <= MAX_EMBEDDED_LYRICS_CHARS }
                 ?.let(LyricsParser::parseUnsyncedText)
+        }
+
+        /**
+         * The Vorbis comments of an Ogg Opus stream, which jaudiotagger 3.0.1 cannot
+         * read. They are the second packet; a cover can make it span many pages.
+         */
+        internal fun opusComments(input: InputStream): List<Pair<String, String>>? {
+            val data = DataInputStream(BufferedInputStream(input))
+            val packet = ByteArrayOutputStream()
+            val header = ByteArray(27)
+            val segment = ByteArray(255)
+            var packetIndex = 0
+            while (packetIndex < 2) {
+                try {
+                    data.readFully(header)
+                } catch (e: EOFException) {
+                    return null
+                }
+                if (String(header, 0, 4, Charsets.US_ASCII) != "OggS") return null
+                val lacing = ByteArray(header[26].toInt() and 0xFF).also(data::readFully)
+                for (value in lacing) {
+                    val size = value.toInt() and 0xFF
+                    data.readFully(segment, 0, size)
+                    if (packetIndex == 1) {
+                        if (packet.size() + size > MAX_OPUS_TAGS_BYTES) return null
+                        packet.write(segment, 0, size)
+                    }
+                    if (size < 255 && ++packetIndex == 2) break
+                }
+            }
+            val bytes = packet.toByteArray()
+            if (bytes.size < 16 || String(bytes, 0, 8, Charsets.US_ASCII) != "OpusTags") return null
+            val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            buffer.position(8)
+            buffer.position(buffer.position() + buffer.int)
+            val count = buffer.int
+            val comments = mutableListOf<Pair<String, String>>()
+            repeat(count) {
+                val length = buffer.int
+                val entry = String(bytes, buffer.position(), length, Charsets.UTF_8)
+                buffer.position(buffer.position() + length)
+                comments += entry.substringBefore('=') to entry.substringAfter('=', "")
+            }
+            return comments
         }
 
         /**

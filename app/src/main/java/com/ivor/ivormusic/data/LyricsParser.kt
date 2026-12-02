@@ -29,6 +29,17 @@ internal object LyricsParser {
         }?.takeIf { parsed -> parsed.lines.any { it.text.isNotBlank() } }
     }
 
+    /**
+     * Lyrics stored with a file. [parse] turns away text opening on "[" because a
+     * provider answering JSON is not lyrics, but tags often open on "[Verse 1]".
+     */
+    fun parseLocal(content: String): ParsedLyrics? {
+        val normalized = normalize(content)
+        return parse(normalized) ?: normalized
+            .takeIf { it.startsWith("[") && !lrcLineTag.containsMatchIn(it) }
+            ?.let { parsePlain(it) }
+    }
+
     fun parseUnsyncedText(content: String): ParsedLyrics? =
         parsePlain(content.removePrefix("\uFEFF"), skipMetadata = false)
 
