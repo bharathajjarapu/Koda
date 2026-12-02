@@ -67,9 +67,42 @@ class LocalLyricsFormatsTest {
 
     @Test
     fun readsOpusCommentsAcrossPages() {
-        fun le(value: Int) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value).array()
-        fun comment(text: String) = text.toByteArray().let { le(it.size) + it }
-        // Ogg pages carry at most 255 segments; split the packet so it crosses a page.
+        val cover = "METADATA_BLOCK_PICTURE=" + "x".repeat(70_000)
+        val stream = opusFile("Lavf62.12.102", cover, "TITLE=Song", "lyrics=[00:01.00]Hello")
+
+        val comments = LocalLyricsSource.opusComments(stream.inputStream())!!
+
+        assertEquals(listOf("METADATA_BLOCK_PICTURE", "TITLE", "lyrics"), comments.map { it.first })
+        assertEquals("[00:01.00]Hello", comments.last().second)
+        assertNull(LocalLyricsSource.opusComments(ByteArray(40).inputStream()))
+    }
+
+    @Test
+    fun playsWordTimedLyricsEmbeddedInAnOpusFile() {
+        val lyrics = "[ti:Song]\n[ar:Someone]\n\n" +
+            "[00:09.05]<00:09.05>Just <00:09.282>come <00:09.508>outside\n" +
+            "[bg:<00:11.992>(Yeah)]\n" +
+            "[00:12.476]<00:12.476>Take <00:12.75>your <00:12.958>time"
+        val audio = temporaryFolder.newFile("Song (feat. Someone).opus")
+        audio.writeBytes(
+            opusFile("Lavf62.12.102", "METADATA_BLOCK_PICTURE=" + "x".repeat(900_000), "LYRICS=$lyrics", "UNSYNCEDLYRICS=$lyrics")
+        )
+        val song = Song("1", "Song", "", "", 0L, filePath = audio.absolutePath)
+
+        val result = LocalLyricsSource().find(song)!!
+
+        assertEquals("Embedded lyrics", result.provider)
+        assertEquals(LyricsSyncType.WORD, result.syncType)
+        assertEquals(listOf("Just come outside", "Take your time"), result.lines.map { it.text })
+        assertEquals(9_050L, result.lines.first().timeMs)
+    }
+
+    private fun le(value: Int) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value).array()
+
+    private fun comment(text: String) = text.toByteArray().let { le(it.size) + it }
+
+    /** An OpusHead page, then the OpusTags packet split across pages of at most 255 segments. */
+    private fun opusFile(vendor: String, vararg comments: String): ByteArray {
         fun pages(packet: ByteArray): ByteArray {
             val lacing = List(packet.size / 255) { 255 } + (packet.size % 255)
             return lacing.chunked(255).fold(ByteArray(0) to 0) { (out, offset), chunk ->
@@ -79,16 +112,8 @@ class LocalLyricsFormatsTest {
                 (out + header + packet.copyOfRange(offset, offset + size)) to offset + size
             }.first
         }
-        val cover = "METADATA_BLOCK_PICTURE=" + "x".repeat(70_000)
-        val tags = "OpusTags".toByteArray() + comment("vendor") + le(3) +
-            comment(cover) + comment("TITLE=Song") + comment("lyrics=[00:01.00]Hello")
-        val stream = pages(ByteArray(19)) + pages(tags)
-
-        val comments = LocalLyricsSource.opusComments(stream.inputStream())!!
-
-        assertEquals("lyrics" to "[00:01.00]Hello", comments.last())
-        assertEquals(3, comments.size)
-        assertNull(LocalLyricsSource.opusComments(ByteArray(40).inputStream()))
+        val tags = comments.fold("OpusTags".toByteArray() + comment(vendor) + le(comments.size)) { out, c -> out + comment(c) }
+        return pages("OpusHead".toByteArray() + ByteArray(11)) + pages(tags)
     }
 
     @Test

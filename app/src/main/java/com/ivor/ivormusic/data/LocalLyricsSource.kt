@@ -321,7 +321,8 @@ internal class LocalLyricsSource(
             if (bytes.size < 16 || String(bytes, 0, 8, Charsets.US_ASCII) != "OpusTags") return null
             val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             buffer.position(8)
-            buffer.position(buffer.position() + buffer.int)
+            val vendorLength = buffer.int
+            buffer.position(buffer.position() + vendorLength)
             val count = buffer.int
             val comments = mutableListOf<Pair<String, String>>()
             repeat(count) {

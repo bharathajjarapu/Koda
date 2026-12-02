@@ -364,35 +364,6 @@ fun HomeScreen(
         }
     }
 
-    // Koda Local: ask once for the access lyric files need, after the audio permission.
-    var askLyricFileAccess by remember { mutableStateOf(false) }
-    LaunchedEffect(permissionState.isGranted) {
-        if (localEdition && permissionState.isGranted &&
-            com.ivor.ivormusic.util.LyricFileAccess.missing() &&
-            !com.ivor.ivormusic.util.LyricFileAccess.asked(context)
-        ) askLyricFileAccess = true
-    }
-    if (askLyricFileAccess) {
-        val dismiss = {
-            com.ivor.ivormusic.util.LyricFileAccess.markAsked(context)
-            askLyricFileAccess = false
-        }
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = dismiss,
-            title = { Text(stringResource(R.string.local_lyric_access_title)) },
-            text = { Text(stringResource(R.string.local_lyric_access_body)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    dismiss()
-                    com.ivor.ivormusic.util.LyricFileAccess.request(context)
-                }) { Text(stringResource(R.string.ob_allow)) }
-            },
-            dismissButton = {
-                TextButton(onClick = dismiss) { Text(stringResource(R.string.crash_dialog_not_now)) }
-            }
-        )
-    }
-    
     // Video mode state
     val trendingVideos by viewModel.trendingVideos.collectAsState()
     val isVideoLoading by viewModel.isVideoLoading.collectAsState()
