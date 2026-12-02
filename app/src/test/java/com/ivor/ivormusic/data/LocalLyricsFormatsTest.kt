@@ -66,6 +66,19 @@ class LocalLyricsFormatsTest {
     }
 
     @Test
+    fun singerTagsBecomeDuetSidesAndNeverShow() {
+        val duet = LyricsParser.parseLocal(
+            "[00:01.00]v1: <00:01.00>First <00:01.50>voice\n[00:03.00]v2: <00:03.00>Second\n[00:05.00]v1000: Both"
+        )!!
+        assertEquals(listOf("First voice", "Second", "Both"), duet.lines.map { it.text })
+        assertEquals(listOf(LyricVoice.LEAD, LyricVoice.DUET, LyricVoice.TOGETHER), duet.lines.map { it.voice })
+
+        val solo = LyricsParser.parseLocal("[00:01.00]v1: Only me\n[00:03.00]v1: Still me")!!
+        assertEquals(listOf("Only me", "Still me"), solo.lines.map { it.text })
+        assertEquals(setOf(LyricVoice.LEAD), solo.lines.map { it.voice }.toSet())
+    }
+
+    @Test
     fun readsOpusCommentsAcrossPages() {
         val cover = "METADATA_BLOCK_PICTURE=" + "x".repeat(70_000)
         val stream = opusFile("Lavf62.12.102", cover, "TITLE=Song", "lyrics=[00:01.00]Hello")

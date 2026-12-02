@@ -15,6 +15,8 @@ internal object LyricsParser {
     private val qrcWord = Regex("""(.*?)\((\d{1,9}),(\d{1,9})(?:,\d{1,9})?\)""")
     private val metadataLine = Regex("""^\[[A-Za-z]{1,12}:.*]$""")
     private val whitespace = Regex("""\s+""")
+    /** Apple Music's singer ids carried into LRC ("v1:", "v2:"); v1000 is everyone together. */
+    private val singerTag = Regex("""^(v\d{1,4}):\s*""")
 
     fun parse(content: String): ParsedLyrics? {
         val normalized = normalize(content)
@@ -94,6 +96,7 @@ internal object LyricsParser {
 
     fun parseLrc(content: String): ParsedLyrics? {
         val lines = mutableListOf<LrcLine>()
+        val agents = mutableListOf<String?>()
         var hasWordTiming = false
 
         normalize(content).lineSequence().forEach { rawLine ->
@@ -110,11 +113,13 @@ internal object LyricsParser {
             }
             if (occurrenceTimes.isEmpty() || contentStart >= line.length) return@forEach
 
-            val lyricText = line.substring(contentStart)
+            val singer = singerTag.find(line.substring(contentStart))
+            val lyricText = line.substring(contentStart + (singer?.range?.last?.plus(1) ?: 0))
+            val agent = singer?.groupValues?.get(1)
             val wordMatches = enhancedWordTag.findAll(lyricText).toList()
             if (wordMatches.isEmpty()) {
                 val text = lyricText.trim()
-                if (text.isNotEmpty()) occurrenceTimes.forEach { lines += LrcLine(it, text) }
+                if (text.isNotEmpty()) occurrenceTimes.forEach { lines += LrcLine(it, text); agents += agent }
                 return@forEach
             }
 
@@ -152,10 +157,12 @@ internal object LyricsParser {
             hasWordTiming = hasWordTiming || spans.isNotEmpty()
             lines += LrcLine(primaryTime, displayText, spans)
             occurrenceTimes.drop(1).forEach { lines += LrcLine(it, displayText) }
+            repeat(occurrenceTimes.size) { agents += agent }
         }
 
         if (lines.isEmpty()) return null
-        val completed = completeDurations(lines)
+        val voices = assignLyricVoices(agents, groupAgents = setOf("v1000"))
+        val completed = completeDurations(lines.mapIndexed { i, line -> line.copy(voice = voices[i]) })
         return ParsedLyrics(
             lines = completed,
             syncType = if (hasWordTiming) LyricsSyncType.WORD else LyricsSyncType.LINE
