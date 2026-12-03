@@ -6,22 +6,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Watch, search and listening history are not recorded while this is on.
+ * Search and listening history are not recorded while this is on.
  *
  * Process-wide state, which the app otherwise keeps to a deliberately short
  * list. It earns a place on that list for the usual reason: it is toggled from
  * one surface - the account sheet - and has to be true immediately for the
- * five that read it, each holding its own repository instance. A per-instance
+ * stores that read it, each holding its own repository instance. A per-instance
  * flag would leave the player still writing history after the sheet said it had
  * stopped, which for a privacy control is not a staleness bug but a broken
  * promise.
- *
- * What it suppresses, all at the write rather than at the call site so a new
- * surface cannot forget: the local video history, YouTube's own watch history
- * for both video and music, search suggestions, and listening stats. What it
- * deliberately does not touch: playback itself, downloads, playlists, likes and
- * subscriptions - those are things the user asked for by name, and silently
- * discarding one would be a different feature wearing this one's label.
  *
  * Persisted rather than held for the lifetime of the process, so it fails
  * closed: a session that outlives a process death - a service restarted after

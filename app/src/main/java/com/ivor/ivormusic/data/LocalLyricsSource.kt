@@ -56,16 +56,8 @@ internal class LocalLyricsSource(
         val storedFile = song.filePath
             ?.takeIf { it.isNotBlank() }
             ?.let(::File)
-        val storedAudioFile = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-            storedFile?.takeIf(::isReadableFile)
-        } else {
-            storedFile
-        }
-        val uriFile = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && storedAudioFile == null) {
-            song.uri?.let(::resolveUriFile)
-        } else {
-            null
-        }
+        val storedAudioFile = storedFile?.takeIf(::isReadableFile)
+        val uriFile = if (storedAudioFile == null) song.uri?.let(::resolveUriFile) else null
         val audioFile = storedAudioFile ?: uriFile?.takeIf(::isReadableFile)
 
         (audioFile ?: uriFile ?: storedFile)?.let(::findSidecar)?.let { return it }
@@ -97,17 +89,6 @@ internal class LocalLyricsSource(
         val parent = audioFile.parentFile ?: return null
         val stem = audioFile.nameWithoutExtension
         val candidates by lazy { sidecarsIn(parent) }
-        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-            val sidecar = SIDECAR_EXTENSIONS.firstNotNullOfOrNull { extension ->
-                File(parent, "$stem.$extension").takeIf(File::isFile)
-            } ?: SIDECAR_EXTENSIONS.firstNotNullOfOrNull { extension ->
-                candidates.firstOrNull { candidate ->
-                    candidate.extension.equals(extension, ignoreCase = true) &&
-                        candidate.nameWithoutExtension.equals(stem, ignoreCase = true)
-                }
-            } ?: return null
-            return parseSidecar(sidecar, sidecar.extension)
-        }
         for (extension in SIDECAR_EXTENSIONS) {
             val exact = File(parent, "$stem.$extension")
             if (exact.isFile) parseSidecar(exact, extension)?.let { return it }
@@ -148,12 +129,11 @@ internal class LocalLyricsSource(
 
     private fun readEmbeddedFromUri(uri: Uri, knownExtension: String?): ParsedLyrics? {
         val appContext = context ?: return null
-        val extension = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-            knownExtension?.takeIf(AUDIO_EXTENSION::matches)
-                ?: queryColumn(uri, OpenableColumns.DISPLAY_NAME)
-                    ?.substringAfterLast('.', missingDelimiterValue = "")
-                    ?.takeIf(AUDIO_EXTENSION::matches)
-        } else null
+        if (uri.scheme != "file" && uri.scheme != "content") return null
+        val extension = knownExtension?.takeIf(AUDIO_EXTENSION::matches)
+            ?: queryColumn(uri, OpenableColumns.DISPLAY_NAME)
+                ?.substringAfterLast('.', missingDelimiterValue = "")
+                ?.takeIf(AUDIO_EXTENSION::matches)
         val temp = File.createTempFile("koda_lyrics_", ".${extension ?: "m4a"}", appContext.cacheDir)
         try {
             val input = appContext.contentResolver.openInputStream(uri) ?: return null
@@ -232,11 +212,7 @@ internal class LocalLyricsSource(
         const val MAX_EMBEDDED_LYRICS_CHARS = 2 * 1024 * 1024
         const val MAX_CACHED_DIRECTORIES = 8
         private const val MAX_OPUS_TAGS_BYTES = 32 * 1024 * 1024
-        val SIDECAR_EXTENSIONS = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-            listOf("lrc", "ttml", "txt")
-        } else {
-            listOf("lrc", "ttml")
-        }
+        val SIDECAR_EXTENSIONS = listOf("lrc", "ttml", "txt")
         private val AUDIO_EXTENSION = Regex("[A-Za-z0-9]{1,8}")
 
         private fun isReadableFile(file: File): Boolean = file.isFile && file.canRead()
@@ -255,9 +231,6 @@ internal class LocalLyricsSource(
                         ?.let(LyricsParser::parseUnsyncedText)
             }
             val tag = AudioFileIO.read(audioFile).tag ?: return null
-            if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                return parseEmbeddedText(tag.getFirst(FieldKey.LYRICS))
-            }
             val id3 = when (tag) {
                 is AbstractID3v2Tag -> tag
                 is Id3SupportingTag -> tag.getID3Tag()
@@ -334,12 +307,7 @@ internal class LocalLyricsSource(
             return comments
         }
 
-        /**
-         * Content-URI counterpart used by downloads in scoped shared storage.
-         * Their explicit LRC companion is the fast path; copying the M4A into
-         * cache is only a recovery path if that sidecar was removed while the
-         * embedded tag still survives.
-         */
+        /** Reads an explicit lyrics URI when a same-stem sidecar was unavailable. */
         fun forContext(context: Context): LocalLyricsSource {
             val appContext = context.applicationContext
             return LocalLyricsSource(
@@ -351,6 +319,7 @@ internal class LocalLyricsSource(
         }
 
         private fun readContentUri(context: Context, uri: Uri, maxBytes: Long): String? {
+            if (uri.scheme != "file" && uri.scheme != "content") return null
             return context.contentResolver.openInputStream(uri)?.use { input ->
                 readBounded(input, maxBytes)?.let(::decodeSharedSidecar)
             }

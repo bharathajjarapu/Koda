@@ -6,8 +6,7 @@ import org.junit.Test
 class AutoArtworkTest {
     @Test fun `every browse category id has a tile`() {
         val ids = listOf(
-            "LIBRARY", "RECOMMENDED", "PLAYLISTS",
-            "DOWNLOADS", "LIKED", "RECENT", "LOCAL_SONGS"
+            "LIBRARY", "PLAYLISTS", "LIKED", "RECENT", "LOCAL_SONGS"
         )
         val keys = ids.map { AutoArtwork.categoryKey(it) }
         assertTrue(keys.none { it.isNullOrBlank() })
@@ -22,7 +21,7 @@ class AutoArtworkTest {
     }
 
     @Test fun `tile paths are stable category png paths`() {
-        assertEquals("category/downloads.png", AutoArtwork.pathFor("downloads"))
+        assertEquals("category/device.png", AutoArtwork.pathFor("device"))
         assertEquals("category/liked.png", AutoArtwork.pathFor("liked"))
     }
 }

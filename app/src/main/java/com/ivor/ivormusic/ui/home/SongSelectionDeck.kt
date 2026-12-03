@@ -12,7 +12,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,7 +27,6 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Deselect
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -59,7 +57,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ivor.ivormusic.R
 import com.ivor.ivormusic.data.Song
-import com.ivor.ivormusic.data.SongSource
 import com.ivor.ivormusic.ui.components.DismissibleSnackbarHost
 import com.ivor.ivormusic.ui.components.LocalSongSelection
 import com.ivor.ivormusic.ui.player.AddToPlaylistSheet
@@ -179,26 +176,6 @@ internal fun SongSelectionDeck(
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.QueueMusic, stringResource(R.string.song_options_add_to_queue))
                         }
-                        IconButton(
-                            onClick = {
-                                finish { songs ->
-                                    // Only streams download; device files and songs
-                                    // already saved are left as they are.
-                                    val wanted = songs.filter {
-                                        it.source == SongSource.YOUTUBE && !playerViewModel.isDownloaded(it.id)
-                                    }
-                                    if (wanted.isEmpty()) {
-                                        announce(context.getString(R.string.sel_nothing_to_download))
-                                    } else {
-                                        playerViewModel.downloadPlaylist(wanted)
-                                        announce(context.resources.getQuantityString(R.plurals.sel_downloading, wanted.size, wanted.size))
-                                    }
-                                }
-                            },
-                            shapes = IconButtonDefaults.shapes(),
-                        ) {
-                            Icon(Icons.Rounded.Download, stringResource(R.string.song_options_download))
-                        }
                         selection.removeAction?.let { remove ->
                             IconButton(
                                 onClick = { finish(remove) },
@@ -218,21 +195,16 @@ internal fun SongSelectionDeck(
     }
 
     if (showPlaylists) {
-        val items by playerViewModel.addToPlaylistItems.collectAsState()
-        val local by playerViewModel.localPlaylistContents.collectAsState()
-        // A device file has no place on the account, so a pick that holds one
-        // is offered the device playlists only.
-        val localIds = remember(local) { local.map { it.id }.toSet() }
-        val anyDeviceFile = selection.songs.any { it.source != SongSource.YOUTUBE }
+        val items by homeViewModel.userPlaylists.collectAsState()
         AddToPlaylistSheet(
-            playlists = if (anyDeviceFile) items.filter { it.id in localIds } else items,
+            playlists = items,
             onPlaylistClick = { playlist ->
                 showPlaylists = false
                 val songs = selection.songs.toList()
                 haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                 selection.clear()
                 scope.launch {
-                    val added = homeViewModel.addSongsToPlaylist(playlist.id, songs)
+                    val added = homeViewModel.addSongsToLocalPlaylist(playlist.id, songs)
                     val name = playlist.name.orEmpty()
                     announce(
                         if (added == 0) context.getString(R.string.sel_already_in_playlist, name)

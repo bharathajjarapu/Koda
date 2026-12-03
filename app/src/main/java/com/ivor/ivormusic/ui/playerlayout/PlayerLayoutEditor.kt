@@ -101,6 +101,7 @@ import com.ivor.ivormusic.data.playerlayout.LayoutSkin
 import com.ivor.ivormusic.data.playerlayout.PlayerLayout
 import com.ivor.ivormusic.data.playerlayout.PlayerLayoutPresets
 import com.ivor.ivormusic.data.playerlayout.PlayerLayoutStore
+import com.ivor.ivormusic.ui.player.withLocalActions
 import com.ivor.ivormusic.data.playerlayout.clampedToArea
 import com.ivor.ivormusic.data.playerlayout.duplicating
 import com.ivor.ivormusic.data.playerlayout.minusBlock
@@ -245,7 +246,7 @@ private fun PlayerLayoutEditor(
     val newName = newPreset.label()
     val existing = remember(request) {
         val id = (request as? LayoutEditorRequest.Edit)?.layoutId ?: advanced?.layoutId
-        id?.let { store.layouts.value.firstOrNull { it.id == id } }
+        id?.let { store.layouts.value.firstOrNull { it.id == id }?.withLocalActions() }
     }
     // Handed over by the simple editor, the draft is where this starts and
     // what Cancel goes back to.
@@ -462,7 +463,7 @@ private fun PlayerLayoutEditor(
 
     val playerScheme = rememberArtworkColorScheme(
         enabled = artworkColors,
-        albumArtUri = song?.albumArtUri?.toString() ?: song?.thumbnailUrl,
+        albumArtUri = song?.albumArtUri?.toString(),
         base = MaterialTheme.colorScheme
     )
 

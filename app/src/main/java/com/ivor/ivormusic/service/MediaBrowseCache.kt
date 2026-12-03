@@ -70,7 +70,7 @@ internal class MediaBrowseCache<K : Any, V : Any>(
         work.start()
         stale?.let { return it }
         // The loader belongs to the service scope, not this timeout's child job.
-        // Repeated requests join it rather than starting more blocking HTTP calls.
+        // Repeated requests join the same library load.
         return withTimeout(timeoutMs) { work.await() }
     }
 

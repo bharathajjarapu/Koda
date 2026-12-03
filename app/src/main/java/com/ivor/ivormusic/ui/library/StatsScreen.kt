@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -69,7 +68,7 @@ import com.ivor.ivormusic.ui.home.HomeViewModel
 import java.util.Calendar
 
 /**
- * 🌟 Material 3 Expressive Statistics Screen
+ * Material 3 Expressive Statistics Screen
  *
  * - Hero listening-time card with a SoftBurst shape badge
  * - Stat tiles with expressive MaterialShapes badges
@@ -97,18 +96,7 @@ fun StatsScreen(
     val topSongs = remember(globalStats.topSongs, localSongs) {
         val localById = localSongs.associateBy { it.id }
         globalStats.topSongs.map { stats ->
-            if (stats.source == SongSource.LOCAL) {
-                localById[stats.songId]
-            } else {
-                Song.fromYouTube(
-                    videoId = stats.songId,
-                    title = stats.title,
-                    artist = stats.artist,
-                    album = stats.album,
-                    duration = stats.durationMs,
-                    thumbnailUrl = stats.thumbnailUrl
-                )
-            }
+            if (stats.source == SongSource.LOCAL) localById[stats.songId] else null
         }
     }
     val playableTopSongs = remember(topSongs) { topSongs.filterNotNull() }
@@ -303,9 +291,10 @@ fun StatsScreen(
                                         color = MaterialTheme.colorScheme.surfaceContainerHigh
                                     ) {
                                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                            if (songStats.thumbnailUrl != null) {
+                                            val art = song?.albumArtUri
+                                            if (art != null) {
                                                 AsyncImage(
-                                                    model = songStats.thumbnailUrl,
+                                                    model = art,
                                                     contentDescription = null,
                                                     contentScale = ContentScale.Crop,
                                                     modifier = Modifier.fillMaxSize()

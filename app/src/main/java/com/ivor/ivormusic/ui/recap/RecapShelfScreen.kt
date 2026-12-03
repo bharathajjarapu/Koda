@@ -61,7 +61,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.ivor.ivormusic.R
-import com.ivor.ivormusic.data.googleImageAtSize
 import com.ivor.ivormusic.data.recap.Recap
 import com.ivor.ivormusic.data.recap.RecapKind
 import com.ivor.ivormusic.data.recap.RecapPreview
@@ -235,7 +234,7 @@ private fun HeroCard(preview: RecapPreview, recap: Recap?, colours: Map<String, 
             ) {
                 preview.topThumbnail?.let {
                     AsyncImage(
-                        model = googleImageAtSize(it, 288) ?: it,
+                        model = it,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

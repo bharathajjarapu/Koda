@@ -69,7 +69,6 @@ import androidx.media3.common.Player
 import com.ivor.ivormusic.data.Song
 import com.ivor.ivormusic.data.isUnknownArtist
 import com.ivor.ivormusic.data.isUnknownTitle
-import com.ivor.ivormusic.data.PlaylistDisplayItem
 import com.ivor.ivormusic.ui.components.LikeBurstIcon
 import com.ivor.ivormusic.data.playerlayout.ButtonLook
 import com.ivor.ivormusic.data.playerlayout.LayoutAction
@@ -103,12 +102,8 @@ fun DialPlayerSheetContent(
     viewModel: PlayerViewModel,
     ambientBackground: Boolean = true,
     onCollapse: () -> Unit,
-    onLoadMore: () -> Unit = {},
     onArtistClick: (String) -> Unit = {},
-    /** Hand this song to the video player; null where there is no video pipeline. */
-    onWatchAsVideo: (() -> Unit)? = null,
     onAlbumClick: (String) -> Unit = {},
-    onOpenAlbum: (com.ivor.ivormusic.data.PlaylistDisplayItem) -> Unit = {}
 ) {
     // Back is handled once by ExpandablePlayer, which previews the collapse
     // as a gesture instead of firing at the end of one. A BackHandler here
@@ -127,7 +122,6 @@ fun DialPlayerSheetContent(
     val currentQueueItemId by viewModel.currentQueueItemId.collectAsState()
     val isFavorite by viewModel.isCurrentSongLiked.collectAsState()
     val lyricsResult by viewModel.lyricsResult.collectAsState()
-    val isLoadingMore by viewModel.isLoadingMore.collectAsState()
 
     var showQueue by rememberPlayerQueueOpen()
     var showLyrics by remember { mutableStateOf(false) }
@@ -163,8 +157,6 @@ fun DialPlayerSheetContent(
                     onRemoveItem = { item -> viewModel.removeQueueItem(item.id) },
                     onMoveSong = { from, to -> viewModel.moveQueueItem(from, to) },
                     onUndoRemove = { viewModel.undoQueueRemoval() },
-                    onLoadMore = onLoadMore,
-                    isLoadingMore = isLoadingMore,
                     onCollapse = onCollapse,
                     onBackToPlayer = { showQueue = false },
                     onSaveQueue = { name, description, onSaved ->
@@ -440,9 +432,7 @@ fun DialPlayerSheetContent(
                 viewModel = viewModel,
                 onDismiss = { showOptions = false },
                 onArtistClick = onArtistClick,
-                onWatchAsVideo = onWatchAsVideo,
                 onAlbumClick = onAlbumClick,
-                onOpenAlbum = onOpenAlbum
             )
         }
     }
@@ -467,7 +457,6 @@ internal fun RotaryDial(
     onPlayPause: () -> Unit,
     /** Null where the puck takes no swipe: the layout editor, or a layout that turned it off. */
     swipeToSkip: SwipeToSkipState?,
-    motionEligible: Boolean = true
 ) {
     val styleWheel = LocalPlayerStyleWheelController.current
     val tickColor = MaterialTheme.colorScheme.primary
@@ -635,14 +624,13 @@ internal fun RotaryDial(
                 .styleWheelHold(styleWheel),
             contentAlignment = Alignment.Center
         ) {
-            val artSong = currentSong?.takeIf { it.thumbnailUrl != null || it.albumArtUri != null }
+            val artSong = currentSong?.takeIf { it.albumArtUri != null }
             if (artSong != null) {
                 PlayerArtwork(
                     song = artSong,
                     contentDescription = "Album Art",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
-                    motionEligible = motionEligible
                 )
             } else {
                 Icon(
@@ -727,7 +715,7 @@ internal fun DialTitle(
 internal fun DialSkinBlock(
     block: LayoutBlock,
     host: LayoutHost,
-    motionArtwork: Boolean,
+    primaryCover: Boolean,
     fallback: @Composable (LayoutInk) -> Unit,
 ) {
     val viewModel = host.viewModel
@@ -740,7 +728,7 @@ internal fun DialSkinBlock(
             val playWhenReady by viewModel.playWhenReady.collectAsState()
             val progress by viewModel.progress.collectAsState()
             val duration by viewModel.duration.collectAsState()
-            val showLyrics = host.lyricsOpen && motionArtwork
+            val showLyrics = host.lyricsOpen && primaryCover
             val swipe = host.swipeToSkip?.takeIf { host.interactive && block.swipeToSkip }
             Box(Modifier.fillMaxSize()) {
                 Crossfade(targetState = showLyrics, label = "DialSkinArtLyrics") { lyrics ->
@@ -761,7 +749,6 @@ internal fun DialSkinBlock(
                             onSeekTo = { if (host.interactive) viewModel.seekTo(it) },
                             onPlayPause = rememberBlockAction(block, host),
                             swipeToSkip = swipe,
-                            motionEligible = motionArtwork
                         )
                     }
                 }

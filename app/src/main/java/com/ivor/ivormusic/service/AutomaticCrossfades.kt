@@ -21,8 +21,6 @@ import kotlinx.coroutines.launch
  * old one step audibly. Manual skips do not come through here.
  *
  * Main-thread owned.
- *
- * @param prefetch asked for when the next song has no stream yet.
  */
 @UnstableApi
 internal class AutomaticCrossfades(
@@ -30,7 +28,6 @@ internal class AutomaticCrossfades(
     private val engine: () -> CrossfadeEngine,
     private val profiles: () -> AudioProfileStore,
     private val settings: () -> Settings,
-    private val prefetch: () -> Unit,
 ) {
     /** What the decision reads, taken fresh on every poll. */
     data class Settings(
@@ -100,15 +97,7 @@ internal class AutomaticCrossfades(
                 oldIncoming.localConfiguration?.uri == nextItem.localConfiguration?.uri
         } == true
         if (alreadyAttempted) return
-        // An unresolved item has no stream to fade in. Let the normal
-        // advance happen only as the degraded path; normally this
-        // proactively resolves the real playback-order successor long
-        // before the transition window.
-        val nextUri = nextItem.localConfiguration?.uri
-        if (nextUri == null || nextUri.toString().startsWith(MusicStreamResolver.PLACEHOLDER_PREFIX)) {
-            prefetch()
-            return
-        }
+        if (!nextItem.localConfiguration?.uri.isDeviceMediaUri()) return
 
         val plan = plan(current, outgoingItem, nextItem, duration, settings)
         // The prepare lead is how far out the transition may be held

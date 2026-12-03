@@ -18,8 +18,7 @@ import java.io.FileNotFoundException
 /**
  * Category artwork for the Android Auto browse tree, served as plain PNGs.
  *
- * The Library tiles (Downloaded, Liked Songs, Recently Played, ...) carry no
- * song art of their own, and head units render artless grid tiles as a broken
+ * Library tiles carry no song art, and head units render artless grid tiles as a broken
  * image glyph - the warning triangles in the field photo. Every browsable
  * category therefore gets a deterministic tile here.
  *
@@ -28,15 +27,11 @@ import java.io.FileNotFoundException
  * cannot decode a vector XML stream, so vectors fail exactly where this art
  * has to work, while a PNG behind a content URI loads everywhere the phone's
  * own ContentResolver can read - which needs no grant for an exported
- * provider serving static art with no user data behind it. Offline by
- * construction, unlike an https fallback.
+ * provider serving static art with no user data behind it.
  *
  * The tiles reuse [PlaylistCoverArt]'s color system (single-hue tonal ramp
  * plus one accent disc) with a centered initial, so they read as the app's
- * own generated covers. Fixed per-category hues are identity colors - the
- * documented exception to the color rule, the way SponsorCategory swatches
- * are - because a tile minted on the head unit cannot see the phone's
- * palette, and seven random hues would be seven random tiles.
+ * own generated covers. Fixed hues keep each category recognizable across head units.
  */
 class AutoArtworkProvider : ContentProvider() {
 
@@ -82,9 +77,7 @@ object AutoArtwork {
     /** Browse mediaId -> tile key. Null means "no category tile for this id". */
     fun categoryKey(mediaId: String?): String? = when (mediaId) {
         "LIBRARY" -> "library"
-        "RECOMMENDED" -> "recommended"
         "PLAYLISTS" -> "playlists"
-        "DOWNLOADS" -> "downloads"
         "LIKED" -> "liked"
         "RECENT" -> "recent"
         "LOCAL_SONGS" -> "device"
@@ -135,9 +128,7 @@ object AutoArtwork {
     /** Fixed hues per category: identity, not theme. See the file KDoc. */
     private val TILE_HUES: Map<String, Pair<Float, Float>> = mapOf(
         "library" to (260f to 295f),
-        "recommended" to (20f to 45f),
         "playlists" to (210f to 240f),
-        "downloads" to (175f to 210f),
         "liked" to (350f to 320f),
         "recent" to (35f to 15f),
         "device" to (120f to 90f)
@@ -145,9 +136,7 @@ object AutoArtwork {
 
     private val TILE_LETTERS: Map<String, Char> = mapOf(
         "library" to 'L',
-        "recommended" to 'R',
         "playlists" to 'P',
-        "downloads" to 'D',
         "liked" to 'L',
         "recent" to 'R',
         "device" to 'O'

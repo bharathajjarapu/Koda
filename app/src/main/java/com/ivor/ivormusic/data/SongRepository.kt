@@ -31,7 +31,6 @@ class SongRepository(private val context: Context) {
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         }
 
-        val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
         val projection = buildList {
             addAll(
                 listOf(
@@ -49,12 +48,10 @@ class SongRepository(private val context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 add(MediaStore.Audio.Media.CD_TRACK_NUMBER)
                 add(MediaStore.Audio.Media.DISC_NUMBER)
-                if (localEdition) {
-                    add(MediaStore.MediaColumns.ALBUM_ARTIST)
-                    add(MediaStore.Audio.Media.GENRE)
-                }
+                add(MediaStore.MediaColumns.ALBUM_ARTIST)
+                add(MediaStore.Audio.Media.GENRE)
             }
-            if (localEdition) add(MediaStore.Audio.Media.YEAR)
+            add(MediaStore.Audio.Media.YEAR)
         }.toTypedArray()
 
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
@@ -104,7 +101,8 @@ class SongRepository(private val context: Context) {
                     cursor.getString(titleColumn),
                     File(filePath).nameWithoutExtension.takeIf { it.isNotBlank() } ?: "Untitled"
                 )
-                val artist = normalizeLocalArtist(cursor.getString(artistColumn))
+                val rawArtist = cursor.getString(artistColumn)
+                val artist = normalizeLocalArtist(rawArtist)
                 val album = normalizeLocalAlbum(cursor.getString(albumColumn))
                 val duration = cursor.getLong(durationColumn)
                 val albumId = cursor.getLong(albumIdColumn)
@@ -150,7 +148,7 @@ class SongRepository(private val context: Context) {
                     trackNumber = position.track,
                     discNumber = position.disc
                 )
-                songs += if (localEdition) {
+                songs += run {
                     val releaseYear = if (yearColumn >= 0 && !cursor.isNull(yearColumn)) {
                         cursor.getInt(yearColumn).takeIf { it > 0 }
                     } else {
@@ -159,12 +157,11 @@ class SongRepository(private val context: Context) {
                     val albumArtist = if (albumArtistColumn >= 0) cursor.getString(albumArtistColumn) else null
                     val genre = if (genreColumn >= 0) cursor.getString(genreColumn) else null
                     song.copy(
+                        artistCredits = localArtistCredits(rawArtist),
                         releaseYear = releaseYear,
                         albumArtist = optionalTag(albumArtist),
                         genre = optionalTag(genre)
                     )
-                } else {
-                    song
                 }
             }
         }
@@ -284,6 +281,7 @@ class SongRepository(private val context: Context) {
                             file.nameWithoutExtension.takeIf { it.isNotBlank() } ?: "Untitled"
                         ),
                         artist = normalizeLocalArtist(metadata?.artist),
+                        artistCredits = localArtistCredits(metadata?.artist),
                         album = metadata?.album?.trim().takeUnless { isUnknownAlbum(it) }
                             ?: dir.name.trim().takeIf { it.isNotEmpty() } ?: UNKNOWN_ALBUM,
                         duration = metadata?.durationMs ?: 0L,
@@ -319,7 +317,6 @@ class SongRepository(private val context: Context) {
         value?.trim()?.takeUnless { it.equals("<unknown>", ignoreCase = true) }.orEmpty()
 
     private fun readManualMetadata(file: File): ManualAudioMetadata? {
-        val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
@@ -342,25 +339,13 @@ class SongRepository(private val context: Context) {
                         MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER
                     )
                 ),
-                releaseYear = if (localEdition) {
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
-                        ?.trim()
-                        ?.substringBefore('-')
-                        ?.toIntOrNull()
-                        ?.takeIf { it > 0 }
-                } else {
-                    null
-                },
-                albumArtist = if (localEdition) {
-                    optionalTag(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST))
-                } else {
-                    ""
-                },
-                genre = if (localEdition) {
-                    optionalTag(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE))
-                } else {
-                    ""
-                }
+                releaseYear = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
+                    ?.trim()
+                    ?.substringBefore('-')
+                    ?.toIntOrNull()
+                    ?.takeIf { it > 0 },
+                albumArtist = optionalTag(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)),
+                genre = optionalTag(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE))
             )
         } catch (_: RuntimeException) {
             null

@@ -9,7 +9,6 @@ import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.ivor.ivormusic.util.KLog
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.withTimeout
@@ -17,7 +16,7 @@ import kotlinx.coroutines.withTimeout
 internal fun Uri?.isDeviceMediaUri(): Boolean = this?.scheme == "content" || this?.scheme == "file"
 
 internal fun Uri?.forSessionArtwork(): Uri? =
-    takeIf { !com.ivor.ivormusic.BuildConfig.LOCAL_EDITION || it.isDeviceMediaUri() }
+    takeIf { it.isDeviceMediaUri() }
 
 internal fun MediaItem.withLocalSessionArtwork(): MediaItem {
     val artwork = mediaMetadata.artworkUri
@@ -64,10 +63,7 @@ internal class RequestedMediaItems(
         val needsSearchResolution = mediaItems.any {
             it.mediaId.isBlank() && !it.requestMetadata.searchQuery.isNullOrBlank()
         }
-        val needsBrowseLookup = mediaItems.any { it.localConfiguration == null }
-        val requiresFiltering = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION &&
-            mediaItems.any { !it.localConfiguration?.uri.isDeviceMediaUri() }
-        if (!needsSearchResolution && !needsBrowseLookup && !requiresFiltering) {
+        if (!needsSearchResolution && mediaItems.all { it.localConfiguration?.uri.isDeviceMediaUri() }) {
             return Futures.immediateFuture(finish(mediaItems.mapIndexed { index, item ->
                 IndexedValue(index, prepare(item))
             }))
@@ -82,9 +78,7 @@ internal class RequestedMediaItems(
                     if (item.mediaId.isNotBlank() || query == null) {
                         val song = if (item.localConfiguration == null) browseTree.findSong(item.mediaId) else null
                         val row = song?.let(browseTree::toBrowseItem) ?: item
-                        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION ||
-                            row.localConfiguration?.uri.isDeviceMediaUri()
-                        ) {
+                        if (row.localConfiguration?.uri.isDeviceMediaUri()) {
                             resolved.add(IndexedValue(index, prepare(row)))
                         }
                         continue
@@ -97,7 +91,7 @@ internal class RequestedMediaItems(
                     } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
                         KLog.w(TAG, "Voice search timed out", e)
                         null
-                    } catch (e: CancellationException) {
+                    } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         KLog.e(TAG, "Voice resolution failed for '$query'", e)
@@ -107,12 +101,10 @@ internal class RequestedMediaItems(
                         KLog.w(TAG, "Voice request '$query' matched nothing")
                         continue
                     }
-                    val row = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                        browseTree.toBrowseItem(match)
-                    } else {
-                        browseTree.toPlaceholderItem(match, MusicStreamResolver.PLACEHOLDER_PREFIX)
+                    val row = browseTree.toBrowseItem(match)
+                    if (row.localConfiguration?.uri.isDeviceMediaUri()) {
+                        resolved.add(IndexedValue(index, prepare(row)))
                     }
-                    resolved.add(IndexedValue(index, prepare(row)))
                 }
                 check(generation == browseTree.generation) { "Profile changed during voice or browse playback request" }
                 if (resolved.isEmpty()) {
@@ -123,34 +115,8 @@ internal class RequestedMediaItems(
         }
     }
 
-    /**
-     * Give an incoming item a concrete shape the playback pipeline can carry:
-     * local URIs preserved, YouTube ids turned into placeholders that
-     * [MusicStreamResolver] swaps for a real stream.
-     */
-    fun prepare(item: MediaItem): MediaItem {
-        val existingUri = item.localConfiguration?.uri
-
-        // Local songs come with either content:// (MediaStore) or file://
-        // (downloaded) URIs that ExoPlayer can play directly — we must NOT
-        // overwrite them with a placeholder.
-        val isLocalUri = existingUri.isDeviceMediaUri()
-
-        // Fill in what the browse tree already knows, so the row draws at once.
+    private fun prepare(item: MediaItem): MediaItem {
         var meta = item.mediaMetadata
-        if (meta.title == null) {
-            val cached = browseTree.cachedSong(item.mediaId)
-            if (cached != null) {
-                meta = meta.buildUpon()
-                    .setTitle(cached.title)
-                    .setArtist(cached.artist)
-                    .setAlbumTitle(cached.album)
-                    .setArtworkUri(if (cached.thumbnailUrl != null) Uri.parse(cached.thumbnailUrl) else null)
-                    .setIsBrowsable(false)
-                    .setIsPlayable(true)
-                    .build()
-            }
-        }
 
         // External controllers do not supply MusicQueueItem.id. Give
         // every inserted row its own identity, preserving app-owned ids.
@@ -160,17 +126,12 @@ internal class RequestedMediaItems(
             meta = meta.buildUpon().setExtras(extras).build()
         }
 
-        val builder = MediaItem.Builder()
+        return MediaItem.Builder()
             .setMediaId(item.mediaId)
             .setMediaMetadata(meta)
-        if (isLocalUri) {
-            KLog.d(TAG, "onAddMediaItems: Preserving local URI for ${item.mediaId}: $existingUri")
-            builder.setUri(existingUri)
-        } else {
-            // Resolution happens through the prefetch and validation paths.
-            builder.setUri("${MusicStreamResolver.PLACEHOLDER_PREFIX}${item.mediaId}")
-        }
-        return builder.build().withLocalSessionArtwork()
+            .setUri(item.localConfiguration?.uri)
+            .build()
+            .withLocalSessionArtwork()
     }
 
     private companion object {

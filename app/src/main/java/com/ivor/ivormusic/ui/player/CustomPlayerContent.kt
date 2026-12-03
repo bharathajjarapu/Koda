@@ -41,7 +41,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.ivor.ivormusic.R
-import com.ivor.ivormusic.data.PlaylistDisplayItem
 import com.ivor.ivormusic.data.playerlayout.LayoutAction
 import com.ivor.ivormusic.data.playerlayout.LayoutBlockKind
 import com.ivor.ivormusic.data.playerlayout.LayoutSkin
@@ -53,6 +52,11 @@ import com.ivor.ivormusic.data.playerlayout.PlayerLayoutStore
 import com.ivor.ivormusic.ui.playerlayout.LayoutEditorRequest
 import com.ivor.ivormusic.ui.playerlayout.PlayerLayoutEditorBus
 import com.ivor.ivormusic.util.rememberKodaHaptics
+
+/** Hide retired actions while keeping layouts saved by older versions readable. */
+internal fun PlayerLayout.withLocalActions(): PlayerLayout = copy(
+    blocks = blocks.filterNot { it.action == LayoutAction.RADIO || it.action == LayoutAction.DOWNLOAD }
+)
 
 /**
  * Custom Player - the layout the listener built, drawn from `PlayerLayoutStore`.
@@ -69,12 +73,8 @@ fun CustomPlayerSheetContent(
     viewModel: PlayerViewModel,
     ambientBackground: Boolean = true,
     onCollapse: () -> Unit,
-    onLoadMore: () -> Unit = {},
     onArtistClick: (String) -> Unit = {},
-    /** Hand this song to the video player; null where there is no video pipeline. */
-    onWatchAsVideo: (() -> Unit)? = null,
     onAlbumClick: (String) -> Unit = {},
-    onOpenAlbum: (PlaylistDisplayItem) -> Unit = {}
 ) {
     val context = LocalContext.current
     val store = remember(context) { PlayerLayoutStore(context) }
@@ -83,21 +83,11 @@ fun CustomPlayerSheetContent(
     val fallbackName = stringResource(R.string.ps_style_classic)
     val fallback = remember(fallbackName) { PlayerLayoutPresets.build(LayoutPreset.CLASSIC, fallbackName) }
     val savedLayout = PlayerLayoutStore.active(layouts, activeId) ?: fallback
-    val layout = remember(savedLayout) {
-        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-            savedLayout.copy(blocks = savedLayout.blocks.filterNot {
-                it.kind == LayoutBlockKind.BUTTON &&
-                    (it.action == LayoutAction.RADIO || it.action == LayoutAction.DOWNLOAD)
-            })
-        } else {
-            savedLayout
-        }
-    }
+    val layout = remember(savedLayout) { savedLayout.withLocalActions() }
 
     val currentSong by viewModel.currentSong.collectAsState()
     val currentQueue by viewModel.currentQueue.collectAsState()
     val currentQueueItemId by viewModel.currentQueueItemId.collectAsState()
-    val isLoadingMore by viewModel.isLoadingMore.collectAsState()
 
     var showQueue by rememberPlayerQueueOpen()
     var showOptions by rememberNowPlayingOptionsOpen()
@@ -126,9 +116,6 @@ fun CustomPlayerSheetContent(
     val perform: (LayoutAction) -> Unit = { action ->
         when (action) {
             LayoutAction.NONE -> Unit
-            LayoutAction.DOWNLOAD -> viewModel.currentSong.value?.let {
-                if (!viewModel.isLocalOriginal(it) && !viewModel.isDownloading(it.id)) viewModel.toggleDownload(it)
-            }
             LayoutAction.PLAY_PAUSE -> {
                 playerHaptics.playPause(!viewModel.isPlaying.value)
                 viewModel.togglePlayPause()
@@ -147,9 +134,7 @@ fun CustomPlayerSheetContent(
                 showLyrics = !showLyrics
             }
             LayoutAction.SLEEP_TIMER -> sleepTimer.open()
-            LayoutAction.RADIO -> if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                viewModel.currentSong.value?.let { viewModel.playSongRadio(it) }
-            } else Unit
+            LayoutAction.RADIO, LayoutAction.DOWNLOAD -> Unit
             LayoutAction.STANDBY -> viewModel.openStandby()
             LayoutAction.OPTIONS -> showOptions = true
             LayoutAction.COLLAPSE -> onCollapse()
@@ -207,8 +192,6 @@ fun CustomPlayerSheetContent(
                     state = classicPanel,
                     viewModel = viewModel,
                     currentSong = currentSong,
-                    onLoadMore = onLoadMore,
-                    onArtistClick = onArtistClick
                 )
             }
         } else Crossfade(targetState = showQueue, label = "CustomQueueTransition") { queueVisible ->
@@ -220,8 +203,6 @@ fun CustomPlayerSheetContent(
                     onRemoveItem = { item -> viewModel.removeQueueItem(item.id) },
                     onMoveSong = { from, to -> viewModel.moveQueueItem(from, to) },
                     onUndoRemove = { viewModel.undoQueueRemoval() },
-                    onLoadMore = onLoadMore,
-                    isLoadingMore = isLoadingMore,
                     onCollapse = onCollapse,
                     onBackToPlayer = { showQueue = false },
                     onSaveQueue = { name, description, onSaved ->
@@ -264,9 +245,7 @@ fun CustomPlayerSheetContent(
                 viewModel = viewModel,
                 onDismiss = { showOptions = false },
                 onArtistClick = onArtistClick,
-                onWatchAsVideo = onWatchAsVideo,
                 onAlbumClick = onAlbumClick,
-                onOpenAlbum = onOpenAlbum
             )
         }
     }

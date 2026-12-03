@@ -75,8 +75,6 @@ fun AddToPlaylistSheet(
      * check box and a tap adds or removes instead of closing the sheet.
      */
     containing: Set<String> = emptySet(),
-    /** The account half of [containing] is still loading. */
-    membershipLoading: Boolean = false,
     onToggle: ((PlaylistDisplayItem, Boolean) -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -118,9 +116,6 @@ fun AddToPlaylistSheet(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
-                if (membershipLoading) {
-                    androidx.compose.material3.LoadingIndicator(modifier = Modifier.size(28.dp))
-                }
             }
 
             // New playlist stands on its own as a tonal pill; the playlists
@@ -226,10 +221,7 @@ fun AddToPlaylistSheet(
 }
 
 /**
- * [AddToPlaylistSheet] for one song, with check marks: device playlists are
- * read locally, the account's with one request per open, and a tap adds or
- * removes without closing. A device file only lists device playlists, since an
- * account playlist can only hold YouTube songs.
+ * [AddToPlaylistSheet] for one song. A tap adds or removes it without closing.
  */
 @Composable
 fun SongPlaylistPicker(
@@ -240,19 +232,14 @@ fun SongPlaylistPicker(
     val haptics = com.ivor.ivormusic.util.rememberKodaHaptics()
     val items by viewModel.addToPlaylistItems.collectAsState()
     val localContents by viewModel.localPlaylistContents.collectAsState()
-    val accountContaining by viewModel.accountPlaylistsContaining.collectAsState()
-    val loading by viewModel.isPlaylistMembershipLoading.collectAsState()
-    LaunchedEffect(song.id) { viewModel.loadPlaylistMembership(song) }
+    LaunchedEffect(song.id) { viewModel.refreshLocalPlaylists() }
 
-    val localIds = localContents.map { it.id }.toSet()
     val containing = localContents.filter { list -> list.songs.any { it.id == song.id } }
         .map { it.id }
-        .toSet() + accountContaining
-    val isYouTube = !com.ivor.ivormusic.BuildConfig.LOCAL_EDITION &&
-        song.source == com.ivor.ivormusic.data.SongSource.YOUTUBE
+        .toSet()
 
     AddToPlaylistSheet(
-        playlists = if (isYouTube) items else items.filter { it.id in localIds },
+        playlists = items,
         onPlaylistClick = {},
         onCreateNewClick = { name, desc ->
             viewModel.createPlaylistWithSong(name, desc, song)
@@ -260,7 +247,6 @@ fun SongPlaylistPicker(
         },
         onDismissRequest = onDismiss,
         containing = containing,
-        membershipLoading = loading && isYouTube,
         onToggle = { playlist, add ->
             haptics.performHapticFeedback(
                 if (add) androidx.compose.ui.hapticfeedback.HapticFeedbackType.ToggleOn

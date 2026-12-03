@@ -147,7 +147,7 @@ class PlaybackTileService : TileService() {
         when {
             !hasSomething -> {
                 tile.state = Tile.STATE_UNAVAILABLE
-                tile.label = getString(R.string.app_name)
+                tile.label = getString(R.string.local_app_name)
                 tile.icon = Icon.createWithResource(this, R.drawable.ic_media_play)
             }
 
@@ -155,7 +155,7 @@ class PlaybackTileService : TileService() {
                 val playing = ctrl.isPlaying
                 tile.state = if (playing) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
                 tile.label = ctrl.mediaMetadata.title?.toString().takeUnless { it.isNullOrBlank() }
-                    ?: getString(R.string.app_name)
+                    ?: getString(R.string.local_app_name)
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                     ctrl.mediaMetadata.artist?.toString()
                         ?.takeIf { it.isNotBlank() }

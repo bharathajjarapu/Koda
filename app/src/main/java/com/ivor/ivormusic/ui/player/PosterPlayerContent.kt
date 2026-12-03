@@ -134,12 +134,8 @@ fun PosterPlayerSheetContent(
     viewModel: PlayerViewModel,
     ambientBackground: Boolean = true,
     onCollapse: () -> Unit,
-    onLoadMore: () -> Unit = {},
     onArtistClick: (String) -> Unit = {},
-    /** Hand this song to the video player; null where there is no video pipeline. */
-    onWatchAsVideo: (() -> Unit)? = null,
     onAlbumClick: (String) -> Unit = {},
-    onOpenAlbum: (com.ivor.ivormusic.data.PlaylistDisplayItem) -> Unit = {}
 ) {
     // Back is handled once by ExpandablePlayer, which previews the collapse
     // as a gesture instead of firing at the end of one. A BackHandler here
@@ -157,7 +153,6 @@ fun PosterPlayerSheetContent(
     val currentQueueItemId by viewModel.currentQueueItemId.collectAsState()
     val isFavorite by viewModel.isCurrentSongLiked.collectAsState()
     val lyricsResult by viewModel.lyricsResult.collectAsState()
-    val isLoadingMore by viewModel.isLoadingMore.collectAsState()
 
     var showQueue by rememberPlayerQueueOpen()
     var showLyrics by remember { mutableStateOf(false) }
@@ -207,8 +202,6 @@ fun PosterPlayerSheetContent(
                     onRemoveItem = { item -> viewModel.removeQueueItem(item.id) },
                     onMoveSong = { from, to -> viewModel.moveQueueItem(from, to) },
                     onUndoRemove = { viewModel.undoQueueRemoval() },
-                    onLoadMore = onLoadMore,
-                    isLoadingMore = isLoadingMore,
                     onCollapse = onCollapse,
                     onBackToPlayer = { showQueue = false },
                     onSaveQueue = { name, description, onSaved ->
@@ -229,13 +222,7 @@ fun PosterPlayerSheetContent(
                         .styleWheelHold(styleWheel)
                 ) {
                     // ========== THE FIELD ==========
-                    // Built from the cover's own bottom edge so the join is continuous
-                    // by construction - see CanvasField. ChromaticMistBackground was the
-                    // obvious reuse and is wrong here twice over: it answers a null model
-                    // with a flat rectangle, and it is fed highResThumbnailUrl, which is
-                    // null for every device-library song, so it drew plain white. Its
-                    // colours are also palette-derived rather than edge-derived, which
-                    // cannot close a seam even when it does find artwork.
+                    // Sample the bottom edge of the cover to match the field below it.
                     CanvasField(
                         song = currentSong,
                         joinAt = CANVAS_ART_FRACTION,
@@ -563,9 +550,7 @@ fun PosterPlayerSheetContent(
                 viewModel = viewModel,
                 onDismiss = { showOptions = false },
                 onArtistClick = onArtistClick,
-                onWatchAsVideo = onWatchAsVideo,
                 onAlbumClick = onAlbumClick,
-                onOpenAlbum = onOpenAlbum
             )
         }
     }
@@ -591,7 +576,6 @@ internal fun CanvasArt(
     swipeOffset: () -> Float,
     modifier: Modifier = Modifier,
     scrimOver: Brush? = null,
-    motionEligible: Boolean = true,
 ) {
     // Measured down the art box, not the screen: the cover is solid for most of its
     // height and gives out over the last fifth, so there is no seam to see.
@@ -635,13 +619,12 @@ internal fun CanvasArt(
             },
         label = "CanvasSongSwitch"
     ) { shown ->
-        if (shown != null && (shown.thumbnailUrl != null || shown.albumArtUri != null)) {
+        if (shown != null && shown.albumArtUri != null) {
             PlayerArtwork(
                 song = shown,
                 contentDescription = "Album Art",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                motionEligible = motionEligible
             )
         } else {
             Box(
@@ -808,12 +791,12 @@ internal fun CanvasPlayButton(
 internal fun CanvasSkinBlock(
     block: LayoutBlock,
     host: LayoutHost,
-    motionArtwork: Boolean,
+    primaryCover: Boolean,
     fallback: @Composable (LayoutInk) -> Unit,
 ) {
     val song by host.viewModel.currentSong.collectAsState()
     when (block.kind) {
-        LayoutBlockKind.COVER -> CanvasSkinCover(block, host, song, motionArtwork)
+        LayoutBlockKind.COVER -> CanvasSkinCover(block, host, song, primaryCover)
         LayoutBlockKind.TITLE -> SkinTitleFrame(block, host) { frame ->
             CanvasTitle(
                 song = song,
@@ -870,7 +853,6 @@ private fun CanvasSkinCover(block: LayoutBlock, host: LayoutHost, song: Song?, p
             skipDirection = host.skipDirection,
             swipeOffset = { host.swipeToSkip?.offset ?: 0f },
             scrimOver = scrim,
-            motionEligible = primary,
             modifier = Modifier.fillMaxSize()
         )
         if (frame != null) {

@@ -82,7 +82,6 @@ import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.ivor.ivormusic.R
-import com.ivor.ivormusic.data.PlaylistDisplayItem
 import com.ivor.ivormusic.data.Song
 import com.ivor.ivormusic.data.isUnknownArtist
 import com.ivor.ivormusic.data.isUnknownTitle
@@ -157,12 +156,8 @@ fun HeroPlayerSheetContent(
     viewModel: PlayerViewModel,
     ambientBackground: Boolean = true,
     onCollapse: () -> Unit,
-    onLoadMore: () -> Unit = {},
     onArtistClick: (String) -> Unit = {},
-    /** Hand this song to the video player; null where there is no video pipeline. */
-    onWatchAsVideo: (() -> Unit)? = null,
     onAlbumClick: (String) -> Unit = {},
-    onOpenAlbum: (PlaylistDisplayItem) -> Unit = {}
 ) {
     // Back is handled once by ExpandablePlayer, which previews the collapse
     // as a gesture instead of firing at the end of one. A BackHandler here
@@ -182,7 +177,6 @@ fun HeroPlayerSheetContent(
     val currentQueueItemId by viewModel.currentQueueItemId.collectAsState()
     val isFavorite by viewModel.isCurrentSongLiked.collectAsState()
     val lyricsResult by viewModel.lyricsResult.collectAsState()
-    val isLoadingMore by viewModel.isLoadingMore.collectAsState()
 
     var showQueue by rememberPlayerQueueOpen()
     var showLyrics by remember { mutableStateOf(false) }
@@ -221,8 +215,6 @@ fun HeroPlayerSheetContent(
                     onRemoveItem = { item -> viewModel.removeQueueItem(item.id) },
                     onMoveSong = { from, to -> viewModel.moveQueueItem(from, to) },
                     onUndoRemove = { viewModel.undoQueueRemoval() },
-                    onLoadMore = onLoadMore,
-                    isLoadingMore = isLoadingMore,
                     onCollapse = onCollapse,
                     onBackToPlayer = { showQueue = false },
                     onSaveQueue = { name, description, onSaved ->
@@ -603,9 +595,7 @@ fun HeroPlayerSheetContent(
                 viewModel = viewModel,
                 onDismiss = { showOptions = false },
                 onArtistClick = onArtistClick,
-                onWatchAsVideo = onWatchAsVideo,
                 onAlbumClick = onAlbumClick,
-                onOpenAlbum = onOpenAlbum
             )
         }
     }
@@ -630,17 +620,15 @@ internal fun HeroArtwork(
     song: Song?,
     colors: HeroColors,
     modifier: Modifier = Modifier,
-    motionEligible: Boolean = true,
 ) {
     Box(modifier = modifier) {
-        val artSong = song?.takeIf { it.thumbnailUrl != null || it.albumArtUri != null }
+        val artSong = song?.takeIf { it.albumArtUri != null }
         if (artSong != null) {
             PlayerArtwork(
                 song = artSong,
                 contentDescription = "Album Art",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                motionEligible = motionEligible
             )
         } else {
             Icon(
@@ -946,7 +934,7 @@ private fun Modifier.heroIcon(size: Dp): Modifier = layoutIcon(size)
 internal fun HeroSkinBlock(
     block: LayoutBlock,
     host: LayoutHost,
-    motionArtwork: Boolean,
+    primaryCover: Boolean,
     fallback: @Composable (LayoutInk) -> Unit,
 ) {
     val colors = rememberHeroColors()
@@ -955,7 +943,7 @@ internal fun HeroSkinBlock(
         LayoutBlockKind.COVER -> {
             // Hero swaps the art for the lyrics in place, clear of the top bar
             // above and the title on the art's foot.
-            val showLyrics = host.lyricsOpen && motionArtwork
+            val showLyrics = host.lyricsOpen && primaryCover
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -979,7 +967,6 @@ internal fun HeroSkinBlock(
                         HeroArtwork(
                             song = song,
                             colors = colors,
-                            motionEligible = motionArtwork,
                             modifier = Modifier.fillMaxSize()
                         )
                     }

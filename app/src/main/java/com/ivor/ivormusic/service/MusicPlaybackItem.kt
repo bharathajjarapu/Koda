@@ -5,33 +5,14 @@ import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.ivor.ivormusic.data.MusicQueueItem
-import com.ivor.ivormusic.data.MusicReleaseType
 import com.ivor.ivormusic.data.Song
 import com.ivor.ivormusic.data.SongSource
 
 /** Stable identity for one occurrence of a song in the playback queue. */
 internal const val EXTRA_QUEUE_ITEM_ID = "com.ivor.ivormusic.QUEUE_ITEM_ID"
-internal const val EXTRA_MUSIC_ALBUM_ID = "com.ivor.ivormusic.MUSIC_ALBUM_ID"
-internal const val EXTRA_MUSIC_RELEASE_TYPE = "com.ivor.ivormusic.MUSIC_RELEASE_TYPE"
-internal const val EXTRA_MUSIC_IS_UPLOAD = "com.ivor.ivormusic.MUSIC_IS_UPLOAD"
 
-/**
- * Song fields the player itself has no slot for, carried so the service can
- * write a queue back out as the songs it was built from (see
- * [toMusicQueueItem]). The thumbnail is the original URL: the artwork URI is
- * the high-resolution variant, which YouTube does not serve for every video.
- */
-internal const val EXTRA_SONG_THUMBNAIL_URL = "com.ivor.ivormusic.SONG_THUMBNAIL_URL"
 internal const val EXTRA_SONG_FILE_PATH = "com.ivor.ivormusic.SONG_FILE_PATH"
 internal const val EXTRA_SONG_LYRICS_URI = "com.ivor.ivormusic.SONG_LYRICS_URI"
-/** [Song.artistCredits], as two arrays of the same length. */
-internal const val EXTRA_SONG_ARTIST_NAMES = "com.ivor.ivormusic.SONG_ARTIST_NAMES"
-internal const val EXTRA_SONG_ARTIST_IDS = "com.ivor.ivormusic.SONG_ARTIST_IDS"
-
-/** A plain YouTube upload played as a song; see [com.ivor.ivormusic.data.Song.isUpload]. */
-internal val MediaItem.isUpload: Boolean
-    get() = mediaMetadata.extras?.getBoolean(EXTRA_MUSIC_IS_UPLOAD, false) == true
-
 /** The identity of this exact queue occurrence, when Koda created the item. */
 internal val MediaItem.queueItemId: String?
     get() = mediaMetadata.extras?.getString(EXTRA_QUEUE_ITEM_ID)
@@ -92,17 +73,8 @@ internal fun isSameQueueOccurrence(
 internal fun MusicQueueItem.toPlaybackMediaItem(): MediaItem {
     val extras = Bundle().apply {
         putString(EXTRA_QUEUE_ITEM_ID, id)
-        putString(MusicService.EXTRA_SONG_SOURCE, song.source.name)
-        song.albumId?.let { putString(EXTRA_MUSIC_ALBUM_ID, it) }
-        song.releaseType?.let { putString(EXTRA_MUSIC_RELEASE_TYPE, it.name) }
-        if (song.isUpload) putBoolean(EXTRA_MUSIC_IS_UPLOAD, true)
-        song.thumbnailUrl?.let { putString(EXTRA_SONG_THUMBNAIL_URL, it) }
         song.filePath?.let { putString(EXTRA_SONG_FILE_PATH, it) }
-        song.lyricsUri?.let { putString(EXTRA_SONG_LYRICS_URI, it.toString()) }
-        if (song.artistCredits.isNotEmpty()) {
-            putStringArray(EXTRA_SONG_ARTIST_NAMES, song.artistCredits.map { it.name }.toTypedArray())
-            putStringArray(EXTRA_SONG_ARTIST_IDS, song.artistCredits.map { it.id }.toTypedArray())
-        }
+        song.lyricsUri?.takeIf { it.isDeviceMediaUri() }?.let { putString(EXTRA_SONG_LYRICS_URI, it.toString()) }
     }
     val metadata = MediaMetadata.Builder()
         .setTitle(song.title)
@@ -113,34 +85,20 @@ internal fun MusicQueueItem.toPlaybackMediaItem(): MediaItem {
         .setDiscNumber(song.discNumber)
         .setReleaseYear(song.releaseYear)
         .setDurationMs(song.duration.takeIf { it > 0L })
-        .setArtworkUri(
-            if (song.source == SongSource.LOCAL) {
-                song.albumArtUri
-            } else {
-                (song.highResThumbnailUrl ?: song.thumbnailUrl)
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let(android.net.Uri::parse)
-            }
-        )
+        .setArtworkUri(song.albumArtUri.forSessionArtwork())
         .setExtras(extras)
         .build()
 
-    val builder = MediaItem.Builder()
+    return MediaItem.Builder()
         .setMediaId(song.id)
         .setMediaMetadata(metadata)
-    if (song.source == SongSource.LOCAL && song.uri != null) {
-        builder.setUri(song.uri)
-    } else {
-        builder.setUri("https://placeholder.ivormusic/${song.id}")
-    }
-    return builder.build()
+        .setUri(song.uri?.takeIf { song.source == SongSource.LOCAL && it.isDeviceMediaUri() })
+        .build()
 }
 
 internal fun MediaMetadata.Builder.setLocalSongTags(song: Song): MediaMetadata.Builder = apply {
-    if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-        setAlbumArtist(song.albumArtist.takeIf(String::isNotBlank))
-        setGenre(song.genre.takeIf(String::isNotBlank))
-    }
+    setAlbumArtist(song.albumArtist.takeIf(String::isNotBlank))
+    setGenre(song.genre.takeIf(String::isNotBlank))
 }
 
 /**
@@ -149,51 +107,30 @@ internal fun MediaMetadata.Builder.setLocalSongTags(song: Song): MediaMetadata.B
  * The inverse of [toPlaybackMediaItem], so the service - which only ever holds
  * `MediaItem`s - can save the queue without the app's screen being alive. A
  * row from an external controller carries none of Koda's extras and falls back
- * to what the metadata says. Null only for a row with no media id.
+ * to what the metadata says. Only device items can be saved.
  */
 internal fun MediaItem.toQueueSong(): Song? {
     if (mediaId.isEmpty()) return null
     val metadata = mediaMetadata
     val extras = metadata.extras
-    val localUri = localConfiguration?.uri?.takeIf { it.scheme == "content" || it.scheme == "file" }
-    val source = extras?.getString(MusicService.EXTRA_SONG_SOURCE)
-        ?.let { name -> SongSource.entries.firstOrNull { it.name == name } }
-        ?: if (localUri != null) SongSource.LOCAL else SongSource.YOUTUBE
-    val isLocal = source == SongSource.LOCAL
+    val localUri = localConfiguration?.uri?.takeIf { it.isDeviceMediaUri() } ?: return null
     return Song(
         id = mediaId,
         title = metadata.title?.toString() ?: "Unknown",
         artist = metadata.artist?.toString() ?: "Unknown Artist",
         album = metadata.albumTitle?.toString() ?: "",
         duration = metadata.durationMs ?: 0L,
-        uri = if (isLocal) localUri else null,
-        albumArtUri = if (isLocal) metadata.artworkUri else null,
-        thumbnailUrl = if (isLocal) null else {
-            extras?.getString(EXTRA_SONG_THUMBNAIL_URL) ?: metadata.artworkUri?.toString()
-        },
-        source = source,
+        uri = localUri,
+        albumArtUri = metadata.artworkUri.forSessionArtwork(),
+        source = SongSource.LOCAL,
         filePath = extras?.getString(EXTRA_SONG_FILE_PATH),
-        lyricsUri = extras?.getString(EXTRA_SONG_LYRICS_URI)?.let(Uri::parse),
+        lyricsUri = extras?.getString(EXTRA_SONG_LYRICS_URI)?.let(Uri::parse)?.takeIf { it.isDeviceMediaUri() },
         trackNumber = metadata.trackNumber,
         discNumber = metadata.discNumber,
-        albumId = extras?.getString(EXTRA_MUSIC_ALBUM_ID),
         releaseYear = metadata.releaseYear,
-        releaseType = extras?.getString(EXTRA_MUSIC_RELEASE_TYPE)
-            ?.let { name -> MusicReleaseType.entries.firstOrNull { it.name == name } },
-        isUpload = extras?.getBoolean(EXTRA_MUSIC_IS_UPLOAD, false) == true,
-        artistCredits = readArtistCredits(
-            extras?.getStringArray(EXTRA_SONG_ARTIST_NAMES),
-            extras?.getStringArray(EXTRA_SONG_ARTIST_IDS),
-        ),
-        albumArtist = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) metadata.albumArtist?.toString().orEmpty() else "",
-        genre = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) metadata.genre?.toString().orEmpty() else "",
+        albumArtist = metadata.albumArtist?.toString().orEmpty(),
+        genre = metadata.genre?.toString().orEmpty(),
     )
-}
-
-/** Pairs the two extras back up; a mismatched pair is dropped, not guessed at. */
-internal fun readArtistCredits(names: Array<String>?, ids: Array<String>?): List<com.ivor.ivormusic.data.ArtistCredit> {
-    if (names == null || ids == null || names.size != ids.size) return emptyList()
-    return names.zip(ids) { name, id -> com.ivor.ivormusic.data.ArtistCredit(name, id) }
 }
 
 /** This row as a saved queue entry, keeping its occurrence id. */

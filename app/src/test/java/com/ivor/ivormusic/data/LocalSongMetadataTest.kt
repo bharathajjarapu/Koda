@@ -72,6 +72,21 @@ class LocalSongMetadataTest {
     }
 
     @Test
+    fun `a tag naming several artists credits each and lists the song under each`() {
+        val raw = "Shweta Mohan;Siddharth Mahadevan; shweta mohan ;"
+        assertEquals(listOf("Shweta Mohan", "Siddharth Mahadevan"), localArtistCredits(raw).map { it.name })
+        assertEquals("Shweta Mohan, Siddharth Mahadevan", normalizeLocalArtist(raw))
+        assertEquals(emptyList<ArtistCredit>(), localArtistCredits("Simon & Garfunkel"))
+        assertEquals(emptyList<ArtistCredit>(), localArtistCredits("Solo;<unknown>"))
+
+        val duet = localSong("1", "Duet", normalizeLocalArtist(raw), "Album")
+            .copy(artistCredits = localArtistCredits(raw))
+        val artists = listOf(duet, localSong("2", "Solo", "Shweta Mohan", "Album")).groupSongsByArtist()
+        assertEquals(listOf("Shweta Mohan", "Siddharth Mahadevan"), artists.map { it.first })
+        assertEquals(listOf("1", "2"), artists.first().second.map { it.id })
+    }
+
+    @Test
     fun `album label names compilations honestly`() {
         val compilation = listOf(
             localSong("1", "Song A", "Artist A", "Mix"),

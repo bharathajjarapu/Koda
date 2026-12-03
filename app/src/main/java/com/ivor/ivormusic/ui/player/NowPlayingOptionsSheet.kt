@@ -1,7 +1,6 @@
 package com.ivor.ivormusic.ui.player
 
 import com.ivor.ivormusic.ui.components.AdaptiveModalSheet
-import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,17 +26,11 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.DashboardCustomize
-import androidx.compose.material.icons.rounded.Movie
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.Radio
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -48,9 +41,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -70,8 +63,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ivor.ivormusic.R
 import com.ivor.ivormusic.data.Song
-import com.ivor.ivormusic.data.hasWatchableVideo
-import com.ivor.ivormusic.data.PlaylistDisplayItem
 import com.ivor.ivormusic.data.SongSource
 import com.ivor.ivormusic.data.ThemePreferences
 import com.ivor.ivormusic.data.isUnknownAlbum
@@ -86,8 +77,8 @@ import kotlin.math.roundToInt
  *
  * **This is what the overflow button in each player opens, and it replaced the
  * Add-to-playlist button that used to sit there.** One action had a permanent
- * place in the top bar of every style while start-a-radio, go-to-artist,
- * go-to-album and share had no place at all - and each style separately hosted
+ * place in the top bar of every style while go-to-artist and go-to-album
+ * had no place at all - and each style separately hosted
  * its own `AddToPlaylistSheet`, so the one thing that *was* reachable was
  * implemented eight times. The styles now own the button and nothing else: the
  * menu behind it is this file, once.
@@ -99,33 +90,14 @@ import kotlin.math.roundToInt
  * it. What opens is the same menu everywhere, because the actions are not a
  * style choice.
  *
- * **It is a control panel, not a list.** [judgement, September 2026] Two
- * blocks, each built on one set of edges. The top is an **action grid**: four
- * filled **tiles** for the things this menu is opened to press, and under them
- * the occasional actions (watch video, share, refresh stream, don't recommend)
- * unfilled on the same four columns, so every icon sits under the one above it
- * and the fill alone says which row is primary. The bottom is a **list**: the
- * places it can leave to (the artist, the album) as rows, since a name is the
- * label, then the two **sliders** - one container family, one icon edge, one
- * inset. The centre used to be a wrapping row of pills, which lined up with
- * nothing: every pill was as wide as its label, so the rows ended raggedly and
- * a destination looked exactly like an action. The long-press
- * [SongOptionsSheet] stays a list on purpose: it acts on an arbitrary row in a
- * screen, where a name and a subtitle are the point. Both still draw from
- * `PlayerOptionRows.kt`, so the vocabulary is shared even where the shape is not.
+ * Like and Add to playlist are tiles. Artist and album names need the full
+ * width of a row, as do the controls beneath them.
  *
  * **Speed and volume sit at the foot, together.** They are the only two
  * controls here and the only two things that are dragged; as one deck at the
  * bottom they are under the thumb that opened the sheet, rather than above a
  * row of buttons the hand has to reach across. Volume is the device's own media
  * level - see [VolumeRow] for why it cannot be an app-level gain.
- *
- * **Actions appear only where they lead somewhere.** Go to album is
- * device-library only: [Song.album] is a display string, so it resolves to a
- * real album page for a file on this device and to nothing at all for a YouTube
- * song, and a control that opens a guess is worse than none. Share is the
- * mirror image - a device file has no link to send. Both are hidden rather than
- * disabled, because a greyed control still asks the user to work out why.
  *
  * **Only Like stays open.** It is the one action someone plausibly takes and
  * then follows with another; everything else here either finishes the job or
@@ -140,29 +112,8 @@ fun NowPlayingOptionsSheet(
     /** Offered only where there is somewhere to go; null hides the row. */
     onArtistClick: ((String) -> Unit)? = null,
     onAlbumClick: ((String) -> Unit)? = null,
-    /**
-     * Open a YouTube album (MPRE id) in the album detail. The device-library
-     * [onAlbumClick] path is separate: a file's album name is a library key,
-     * a stream's is a browse id.
-     */
-    onOpenAlbum: (PlaylistDisplayItem) -> Unit = {},
-    /**
-     * Take this song over to the video player at its current position. Null
-     * where the host has no video pipeline to hand it to; the pill also hides
-     * itself for a song with no video behind it.
-     */
-    onWatchAsVideo: (() -> Unit)? = null,
 ) {
-    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
     var showPlaylists by remember { mutableStateOf(false) }
-
-    // The account's playlists are a network read, and seven of the eight styles
-    // never asked for them - their picker listed local playlists only. Asking
-    // once when the menu opens means the list is ready by the time anyone taps
-    // through to it.
-    if (!localEdition) {
-        LaunchedEffect(Unit) { viewModel.loadYouTubePlaylistsForSheet() }
-    }
 
     if (showPlaylists) {
         // The same palette as the sheet below: the picker is the same flow one
@@ -188,49 +139,13 @@ fun NowPlayingOptionsSheet(
         ?.lines?.any { it.text.isNotBlank() } == true
     val likedIds by viewModel.likedSongIds.collectAsState()
     val isLiked = song.id in likedIds
-    // Keyed on the store's own flows so the row follows a download that
-    // finishes while the menu is open, rather than reading once at open time.
-    val downloadedSongs by viewModel.downloadedSongs.collectAsState()
-    val downloadingIds by viewModel.downloadingIds.collectAsState()
-    val isDownloaded = remember(downloadedSongs, song.id) { viewModel.isDownloaded(song.id) }
-    val isDownloading = remember(downloadingIds, song.id) { viewModel.isDownloading(song.id) }
-    val isLocalOriginal = remember(song.id) { viewModel.isLocalOriginal(song) }
-
     val artist = song.artist.takeIf { !isUnknownArtist(it) }
-    // A device file's album name is the key the Library groups by, so it opens
-    // a real page. A YouTube song's is free text with no browse id behind it.
+    // The album name is the key the Library groups by.
     val album = song.album
         .takeIf { !isUnknownAlbum(it) }
         ?.takeIf { song.source == SongSource.LOCAL }
-    val shareUrl = "https://music.youtube.com/watch?v=${song.id}"
-        .takeIf { !localEdition && song.source == SongSource.YOUTUBE }
-
-    // A stream's album arrives as a link on some rows and not others. When
-    // the song itself carries none, one music /next call names it; device
-    // files never take this path.
-    var resolvedAlbumId by remember(song.id, song.albumId) { mutableStateOf(song.albumId) }
-    var resolvedAlbumTitle by remember(song.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(song.id) {
-        if (!localEdition && song.source == SongSource.YOUTUBE && resolvedAlbumId == null) {
-            val ref = viewModel.getSongAlbumRef(song.id)
-            resolvedAlbumId = ref?.albumId
-            resolvedAlbumTitle = ref?.albumTitle
-        }
-    }
-
-    // Where this song came from, worked out before anything is drawn so the
-    // pill row knows whether it has anything in it. Streams resolve to a browse
-    // id rather than a library key, so they leave through onOpenAlbum.
     val goToArtist = onArtistClick?.takeIf { artist != null }
     val goToAlbum = onAlbumClick?.takeIf { album != null }
-    val streamingAlbumTitle = resolvedAlbumTitle
-        ?: song.album.takeIf { !isUnknownAlbum(it) }
-    val goToStreamingAlbum = if (!localEdition && song.source == SongSource.YOUTUBE) {
-        val albumId = resolvedAlbumId
-        if (albumId != null && streamingAlbumTitle != null) albumId to streamingAlbumTitle else null
-    } else null
-    val canBlockArtist = !localEdition && artist != null && song.source == SongSource.YOUTUBE
-
     // **This sheet wears whatever the player behind it wears.** [judgement
     // October 2026, reversing September's] It is composed inside the expanded
     // player, and a bottom sheet is a subcomposition, so it inherits the
@@ -262,26 +177,11 @@ fun NowPlayingOptionsSheet(
         ) {
             SongOptionsHeader(song)
 
-            // The four things this menu is opened to press, as tiles across one
-            // row. Like and Download carry their state in the tile rather than
-            // in a trailing tick, so what is already done is legible without
-            // reading a label.
+            // The Like tile shows its current state.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (!localEdition) {
-                    OptionTile(
-                        icon = Icons.Rounded.Radio,
-                        label = stringResource(R.string.np_tile_radio),
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                            viewModel.playSongRadio(song)
-                            onDismiss()
-                        }
-                    )
-                }
                 OptionTile(
                     icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                     label = stringResource(R.string.np_tile_playlist),
@@ -305,123 +205,6 @@ fun NowPlayingOptionsSheet(
                     }
                 )
 
-                // A file already on this device has nothing to download, and
-                // undoing a download belongs on the downloads screen rather
-                // than one tap from the player.
-                if (!localEdition && !isLocalOriginal) {
-                    OptionTile(
-                        icon = if (isDownloaded) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                        label = when {
-                            isDownloaded -> stringResource(R.string.np_tile_downloaded)
-                            isDownloading -> stringResource(R.string.np_tile_downloading)
-                            else -> stringResource(R.string.np_tile_download)
-                        },
-                        selected = isDownloaded,
-                        // Already done or already working: the tile still reads
-                        // as the state it is in rather than going grey, which a
-                        // selected container says on its own.
-                        enabled = !isDownloaded && !isDownloading,
-                        loading = isDownloading,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                            viewModel.toggleDownload(song)
-                            onDismiss()
-                        }
-                    )
-                }
-            }
-
-            // The occasional actions, as a second row on the tiles' columns:
-            // the same four slots, unfilled, so every icon sits under the one
-            // above it and the fill alone says which row is the loud one.
-            // Fewer than four keep their columns and leave the rest empty
-            // rather than stretching, which would break the grid.
-            val watchAsVideo = onWatchAsVideo?.takeIf { !localEdition && song.hasWatchableVideo(context) }
-            val canRefreshStream = !localEdition && song.source == SongSource.YOUTUBE
-            val utilities = buildList<@Composable (Modifier) -> Unit> {
-                // First, because it is the only one here that changes what the
-                // app is doing rather than what it knows.
-                if (watchAsVideo != null) add { modifier ->
-                    OptionUtility(
-                        icon = Icons.Rounded.Movie,
-                        label = stringResource(R.string.np_pill_watch_video),
-                        modifier = modifier,
-                        onClick = {
-                            onDismiss()
-                            watchAsVideo()
-                        }
-                    )
-                }
-                if (shareUrl != null) add { modifier ->
-                    OptionUtility(
-                        icon = Icons.Rounded.Share,
-                        label = stringResource(R.string.action_share),
-                        modifier = modifier,
-                        onClick = {
-                            val send = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, shareUrl)
-                            }
-                            context.startActivity(
-                                Intent.createChooser(send, context.getString(R.string.action_share))
-                            )
-                            onDismiss()
-                        }
-                    )
-                }
-                // For a song that stalls, sounds wrong or keeps failing: a new
-                // stream for this song only, at the same position. A file on
-                // this device has no stream to refresh.
-                if (canRefreshStream) add { modifier ->
-                    OptionUtility(
-                        icon = Icons.Rounded.Refresh,
-                        label = stringResource(R.string.np_util_refresh),
-                        contentDescription = stringResource(R.string.np_refresh_stream),
-                        modifier = modifier,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                            viewModel.refreshCurrentStream()
-                            onDismiss()
-                        }
-                    )
-                }
-                // Stop recommending this artist. Last and muted, because it is
-                // the one action here that takes something away rather than
-                // adding it - and only for a song a feed could have served,
-                // since nothing recommended the files on this device.
-                artist?.takeIf { canBlockArtist }?.let { blockedArtist ->
-                    add { modifier ->
-                        OptionUtility(
-                            icon = Icons.Rounded.RemoveCircleOutline,
-                            label = stringResource(R.string.np_pill_block),
-                            contentDescription = stringResource(
-                                R.string.song_options_block_artist, blockedArtist
-                            ),
-                            quiet = true,
-                            modifier = modifier,
-                            onClick = {
-                                // The undo snackbar sits at the root of the app,
-                                // under this sheet; the sheet has to leave for
-                                // it to be reachable.
-                                onDismiss()
-                                viewModel.blockArtist(song)
-                            }
-                        )
-                    }
-                }
-            }
-            if (utilities.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    // The tiles' gap, so the columns are the tiles' columns.
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    utilities.forEach { utility -> utility(Modifier.weight(1f)) }
-                    repeat(ACTION_COLUMNS - utilities.size) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
             }
 
             // Where this song came from, then Standby. Rows, because the name
@@ -461,28 +244,6 @@ fun NowPlayingOptionsSheet(
                             onClick = {
                                 onDismiss()
                                 goToAlbum(album)
-                            }
-                        )
-                        needsDivider = true
-                    }
-                    if (goToStreamingAlbum != null) {
-                        val (streamingAlbumId, streamingTitle) = goToStreamingAlbum
-                        if (needsDivider) OptionRowDivider()
-                        OptionRow(
-                            icon = Icons.Rounded.Album,
-                            title = streamingTitle,
-                            subtitle = stringResource(R.string.np_dest_album),
-                            trailing = OptionRowTrailing.CHEVRON,
-                            onClick = {
-                                onDismiss()
-                                onOpenAlbum(
-                                    PlaylistDisplayItem(
-                                        name = streamingTitle,
-                                        url = "https://music.youtube.com/browse/$streamingAlbumId",
-                                        uploaderName = artist ?: song.artist,
-                                        thumbnailUrl = song.highResThumbnailUrl ?: song.thumbnailUrl,
-                                    )
-                                )
                             }
                         )
                         needsDivider = true
@@ -796,8 +557,7 @@ private fun PlaybackPitchRow(viewModel: PlayerViewModel) {
  * [com.ivor.ivormusic.util.MediaVolumeState] spells out: `player.volume`
  * already carries the loudness correction and the crossfade/duck curve, and a
  * third factor on that field would be the first thing to break a fade. This is
- * the same level the hardware keys move and the same one the video player's
- * vertical drag moves, so the three controls can never disagree - and it
+ * the media volume the hardware keys control, so it
  * follows the keys live while the sheet is open.
  *
  * **It snaps to the stream's own steps**, the rule the speed slider follows: a
@@ -920,7 +680,6 @@ private fun sliderToSpeed(position: Float): Float =
     ThemePreferences.MIN_PLAYBACK_SPEED * kotlin.math.exp(position.coerceIn(0f, 1f) * SPEED_LOG_SPAN)
 
 /** Columns in the action grid: the tiles, and the utility row laid on the same slots. */
-private const val ACTION_COLUMNS = 4
 
 /** Half a step either side of the recorded speed, so 100% is easy to hit. */
 private const val SPEED_DETENT = 0.03f
@@ -938,7 +697,7 @@ internal fun rememberNowPlayingOptionsOpen(): MutableState<Boolean> =
 
 /**
  * Whether the expanded player is showing its queue (in Classic, its Up next,
- * Lyrics and Related panel). Hoisted into [ExpandablePlayer] beside
+ * Lyrics panel). Hoisted into [ExpandablePlayer] beside
  * [LocalNowPlayingOptionsOpen] so back can close the queue and return to the
  * player, in every style, instead of collapsing the player from inside it.
  * Each style falls back to its own state without it.

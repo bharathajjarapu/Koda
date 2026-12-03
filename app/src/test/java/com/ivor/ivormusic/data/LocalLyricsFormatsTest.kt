@@ -5,7 +5,6 @@ import java.nio.ByteOrder
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -43,10 +42,6 @@ class LocalLyricsFormatsTest {
         temporaryFolder.newFile("TRACK.TXT").writeText("[00:01.00]Literal text")
         val source = LocalLyricsSource { "Embedded line" }
 
-        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-            assertEquals("Embedded lyrics", source.find(song)?.provider)
-            return
-        }
         assertEquals("Local TTML", source.find(song)?.provider)
         ttml.writeText("<tt><body></body></tt>")
 
@@ -130,9 +125,8 @@ class LocalLyricsFormatsTest {
     }
 
     @Test
-    fun localEditionMissSkipsRemoteConfiguration() = runBlocking {
-        assumeTrue(com.ivor.ivormusic.BuildConfig.LOCAL_EDITION)
-        val repository = LyricsRepository(configurationSource = { error("Remote configuration was read") })
+    fun repositoryReturnsNotFoundForSongWithoutLocalFiles() = runBlocking {
+        val repository = LyricsRepository()
         val song = Song("1", "Track", "", "", 0L)
 
         assertEquals(LyricsResult.NotFound, repository.fetchLyrics(song))

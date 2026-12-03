@@ -7,7 +7,7 @@ import org.junit.Test
 class MusicPlaybackItemTest {
 
     @Test
-    fun `same occurrence remains equal after its source is resolved`() {
+    fun `same occurrence remains equal across item copies`() {
         assertTrue(isSameQueueOccurrence("queue-1", "song", "queue-1", "song"))
     }
 

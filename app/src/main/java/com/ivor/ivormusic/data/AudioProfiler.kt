@@ -5,16 +5,13 @@ import com.ivor.ivormusic.util.intOrDefault
 
 import android.media.MediaCodec
 import android.media.AudioFormat
-import android.media.MediaDataSource
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.content.Context
 import android.os.SystemClock
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.cache.CacheDataSource
+import com.ivor.ivormusic.service.isDeviceMediaUri
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -35,13 +32,6 @@ import kotlin.math.sqrt
  * than walking the file: roughly twenty seconds of audio per track instead of
  * four minutes, which is the difference between this being a background detail
  * and being something the user notices.
- *
- * **The input is the playback cache, not a file.** Media3's `SimpleCache` has
- * no path to hand `MediaExtractor`, so [CacheBackedDataSource] adapts a
- * `CacheDataSource` to the `MediaDataSource` interface, which takes ranged
- * reads and is exactly what a seeking extractor wants. Nothing is downloaded
- * here on metered networks; the service admits uncached analysis only on an
- * unmetered connection. Missing or incomplete measurements remain unknown.
  */
 @UnstableApi
 object AudioProfiler {
@@ -79,8 +69,6 @@ object AudioProfiler {
     private const val DECODE_TIMEOUT_US = 10_000L
 
     /**
-     * @param uri the resolved stream URI, needed so an uncached read could fall
-     *   through to it; [cacheKey] is what the cache is actually keyed by.
      * @return null when the audio could not be read or decoded, which is a
      *   normal outcome and not an error worth surfacing.
      */
@@ -88,12 +76,10 @@ object AudioProfiler {
         songId: String,
         context: Context,
         uri: android.net.Uri,
-        cacheKey: String,
-        factory: CacheDataSource.Factory?,
         durationMs: Long,
         budgetMs: Long = 30_000L,
     ): AudioProfile? = withContext(Dispatchers.Default) {
-        if (durationMs <= 0) return@withContext null
+        if (durationMs <= 0 || !uri.isDeviceMediaUri()) return@withContext null
         val analysisContext = currentCoroutineContext()
         val deadlineMs = SystemClock.elapsedRealtime() + budgetMs
         val checkWork = {
@@ -101,20 +87,9 @@ object AudioProfiler {
             check(SystemClock.elapsedRealtime() < deadlineMs) { "Audio analysis budget exhausted" }
         }
         var extractor: MediaExtractor? = null
-        var source: CacheBackedDataSource? = null
         try {
             extractor = MediaExtractor()
-            if (uri.scheme == "http" || uri.scheme == "https") {
-                val cacheFactory = factory ?: return@withContext null
-                source = CacheBackedDataSource(cacheFactory, uri, cacheKey, checkWork)
-                if (source.getSize() <= 0) {
-                    KLog.d(TAG, "No profile for $songId: stream size unknown")
-                    return@withContext null
-                }
-                extractor.setDataSource(source)
-            } else {
-                extractor.setDataSource(context, uri, emptyMap())
-            }
+            extractor.setDataSource(context, uri, emptyMap())
 
             val trackIndex = (0 until extractor.trackCount).firstOrNull { i ->
                 extractor.getTrackFormat(i)
@@ -204,7 +179,7 @@ object AudioProfiler {
                 try {
                     decodeAudio(extractor, format, tailStartUs - structureUs, structureUs, checkStructure)
                         .takeIf { it.complete }
-                } catch (e: CancellationException) {
+                } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     null
@@ -247,14 +222,13 @@ object AudioProfiler {
                 outroKeyConfidence = outroKey.confidence,
                 trailingSilenceMs = trailingSilenceMs,
             )
-        } catch (e: CancellationException) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             KLog.d(TAG, "No profile for $songId: ${e.message}")
             null
         } finally {
             runCatching { extractor?.release() }
-            runCatching { source?.close() }
         }
     }
 
@@ -387,7 +361,7 @@ object AudioProfiler {
                 }
             }
             if (accCount > 0) envelope.add(sqrt(acc / accCount).toFloat())
-        } catch (e: CancellationException) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             failed = true
@@ -844,60 +818,5 @@ object AudioProfiler {
             audio?.takeIf { it.complete }?.envelope?.takeIf { it.isNotEmpty() }
                 ?.let { it.all { level -> level.isFinite() && level <= SILENCE_RMS } }
         }
-    }
-
-    /**
-     * `MediaDataSource` over the playback cache.
-     *
-     * `MediaExtractor` wants random access and `SimpleCache` has no file path,
-     * so each read opens a bounded `DataSpec` at the requested offset. Opening
-     * per read is not as wasteful as it looks: the extractor reads in large
-     * chunks and seeks rarely, and a cache hit costs a file handle rather than
-     * a request.
-     */
-    private class CacheBackedDataSource(
-        private val factory: CacheDataSource.Factory,
-        private val uri: android.net.Uri,
-        private val cacheKey: String,
-        private val checkWork: () -> Unit,
-    ) : MediaDataSource() {
-
-        // A bounded head warm does not necessarily publish total cache length.
-        // googlevideo's signed URL supplies it before playback fills the cache.
-        private val length: Long = uri.getQueryParameter("clen")?.toLongOrNull()
-            ?.takeIf { it > 0L } ?: CacheManager.getCachedLength(cacheKey)
-
-        override fun getSize(): Long = length
-
-        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-            if (position >= length) return -1
-            val source = factory.createDataSource()
-            return try {
-                checkWork()
-                val spec = DataSpec.Builder()
-                    .setUri(uri)
-                    .setPosition(position)
-                    .setLength(size.toLong().coerceAtMost(length - position))
-                    .setKey(cacheKey)
-                    .build()
-                source.open(spec)
-                var read = 0
-                while (read < size) {
-                    checkWork()
-                    val n = source.read(buffer, offset + read, size - read)
-                    if (n == androidx.media3.common.C.RESULT_END_OF_INPUT) break
-                    read += n
-                }
-                if (read == 0) -1 else read
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                -1
-            } finally {
-                runCatching { source.close() }
-            }
-        }
-
-        override fun close() = Unit
     }
 }

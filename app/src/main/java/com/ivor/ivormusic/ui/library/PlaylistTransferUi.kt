@@ -30,9 +30,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PlaylistImportButton(
-    viewModel: HomeViewModel,
-    /** Import into video mode's local playlists instead of music's. */
-    videos: Boolean = false
+    viewModel: HomeViewModel
 ) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
@@ -42,7 +40,7 @@ fun PlaylistImportButton(
         if (uri == null) return@rememberLauncherForActivityResult
         busy = true
         scope.launch {
-            val r = if (videos) viewModel.importVideoPlaylists(uri) else viewModel.importPlaylists(uri)
+            val r = viewModel.importPlaylists(uri)
             busy = false
             if (r == null) failed = true else result = r
         }
@@ -62,13 +60,11 @@ fun PlaylistImportButton(
                 val lines = buildList {
                     if (r.playlists > 0) add(
                         pluralStringResource(
-                            if (videos) R.plurals.pl_import_video_playlists else R.plurals.pl_import_playlists,
+                            R.plurals.pl_import_playlists,
                             r.playlists, r.playlists, r.songs
                         )
                     )
-                    if (r.saved > 0) add(pluralStringResource(R.plurals.pl_import_saved, r.saved, r.saved))
                     if (r.missing > 0) add(pluralStringResource(R.plurals.pl_import_missing, r.missing, r.missing))
-                    if (r.foreign > 0) add(pluralStringResource(R.plurals.pl_import_foreign, r.foreign, r.foreign))
                     if (isEmpty()) add(stringResource(R.string.pl_import_nothing_new))
                 }
                 Text(lines.joinToString("\n\n"))
@@ -79,8 +75,7 @@ fun PlaylistImportButton(
         AlertDialog(
             onDismissRequest = { failed = false },
             confirmButton = { TextButton(onClick = { failed = false }) { Text(stringResource(R.string.action_done)) } },
-            title = { Text(stringResource(R.string.pl_import_failed_title)) },
-            text = { Text(stringResource(R.string.pl_import_failed_body)) }
+            title = { Text(stringResource(R.string.pl_import_failed_title)) }
         )
     }
 }

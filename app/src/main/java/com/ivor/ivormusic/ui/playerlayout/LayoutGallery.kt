@@ -93,9 +93,9 @@ import com.ivor.ivormusic.data.PlayerStyle
 import com.ivor.ivormusic.data.ThemePreferences
 import com.ivor.ivormusic.data.playerlayout.PlayerLayout
 import com.ivor.ivormusic.data.playerlayout.PlayerLayoutStore
+import com.ivor.ivormusic.ui.player.withLocalActions
 import com.ivor.ivormusic.ui.player.CustomPlayerCanvas
 import com.ivor.ivormusic.ui.player.LayoutHost
-import com.ivor.ivormusic.ui.player.LocalMotionArtwork
 import com.ivor.ivormusic.ui.player.LocalPlayerMiniature
 import com.ivor.ivormusic.ui.player.PlayerFrameKind
 import com.ivor.ivormusic.ui.player.PlayerViewModel
@@ -167,7 +167,7 @@ internal fun LayoutGallery(
     val geometry = rememberPlayerCanvasGeometry()
     val playerScheme = rememberArtworkColorScheme(
         enabled = artworkColors,
-        albumArtUri = song?.albumArtUri?.toString() ?: song?.thumbnailUrl,
+        albumArtUri = song?.albumArtUri?.toString(),
         base = MaterialTheme.colorScheme
     )
     val host = remember(viewModel) {
@@ -326,13 +326,11 @@ internal fun LayoutGallery(
                                 }
                         ) {
                             MaterialTheme(colorScheme = playerScheme) {
-                                // A card never starts a video decoder of its own.
                                 CompositionLocalProvider(
-                                    LocalMotionArtwork provides null,
                                     LocalPlayerMiniature provides true,
                                 ) {
                                     CustomPlayerCanvas(
-                                        layout = layout,
+                                        layout = layout.withLocalActions(),
                                         host = host,
                                         safeArea = geometry.safeArea,
                                         ambientBackground = ambientBackground,

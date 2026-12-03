@@ -148,7 +148,7 @@ fun PlayerScreen(
                 color = MaterialTheme.colorScheme.surfaceVariant
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    val artSong = currentSong?.takeIf { it.albumArtUri != null || it.thumbnailUrl != null }
+                    val artSong = currentSong?.takeIf { it.albumArtUri != null }
                     if (artSong != null) {
                         SongArtwork(
                             song = artSong,

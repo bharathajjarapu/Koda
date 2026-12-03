@@ -84,7 +84,7 @@ private val ESSENTIALS = listOf(
 private val BUTTONS = listOf(
     LayoutAction.PLAY_PAUSE, LayoutAction.PREVIOUS, LayoutAction.NEXT,
     LayoutAction.LIKE, LayoutAction.SHUFFLE, LayoutAction.REPEAT,
-    LayoutAction.QUEUE, LayoutAction.LYRICS, LayoutAction.DOWNLOAD,
+    LayoutAction.QUEUE, LayoutAction.LYRICS,
     LayoutAction.SLEEP_TIMER, LayoutAction.SEEK_BACK, LayoutAction.SEEK_FORWARD,
 ).map { AddEntry(LayoutBlockKind.BUTTON, it) }
 

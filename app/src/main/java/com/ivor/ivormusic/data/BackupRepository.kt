@@ -33,21 +33,13 @@ import java.util.Locale
  *
  * A backup exists to move an install or recover one, so applying one makes
  * this install *become* that one: every store in the allowlist is cleared
- * before the backup's copy is written. Merging would leave the result
- * depending on what happened to be here already, and there is no honest merge
- * rule for a play history or a blocklist anyway.
- *
- * **The profile roster is the one exception, and it is merged.** A profile
- * already on this device keeps its cookies, because destroying a live signed-in
- * session as a side effect of a restore is a much worse outcome than a
- * duplicate row - and there is nothing in the file to replace it with, since
- * cookies are never backed up.
+ * before the backup's copy is written. The profile roster is merged by ID.
  *
  * ## Applying a backup ends with a process restart
  *
  * There is no DI here, so a restore cannot reach the state it has just
  * invalidated: every ViewModel holds its own [ThemePreferences] whose
- * StateFlows do not cross instances, five stores hold process-wide companion
+ * StateFlows do not cross instances, some stores hold process-wide companion
  * caches seeded once, `MusicService` holds a repository and a media session of
  * its own, and `SharedPreferences` itself serves reads from an in-memory map
  * that a raw file write would not disturb. Hot-reloading all of that is a
@@ -72,32 +64,11 @@ class BackupRepository(context: Context) {
         /**
          * Device-wide preference files carried verbatim, key by key.
          *
-         * Deliberately absent, each for its own reason:
-         *  - `yt_music_session` holds the session cookies and is a credential;
-         *    the roster inside it is carried separately, without them.
-         *  - `ivor_visitor_data` is the anti-bot identity. [AccountSwitcher]
-         *    already documents that a stale or shared one gets flagged
-         *    `LOGIN_REQUIRED`, and replaying one device's onto another is
-         *    exactly that. It re-mints on first use.
-         *  - `koda_download_migration` is a one-time "already migrated" flag.
-         *    Restoring a true onto an install that never ran the migration
-         *    would skip it permanently.
-         *  - `local_subscriptions`, `not_interested`, `video_history`,
-         *    `ivor_music_liked_songs`, `search_history` and the mute lists in
-         *    `upload_check` are profile-scoped and travel structurally instead
-         *    (see [collectProfileData]). A profile-scoped store left in this
-         *    list restores onto whichever profile owns the un-suffixed keys on
-         *    the receiving device, and nothing compile-fails when one is.
-         *  - `koda_incognito` describes a session rather than a preference,
-         *    and restoring one onto another device would silently stop it
-         *    recording history for reasons its owner never asked for.
+         * Profile history and likes travel by profile ID. The roster is
+         * carried separately, and incognito describes the current session.
          */
         private val PREFERENCE_FILES = listOf(
             "ivor_music_theme_prefs",   // every setting, palette and player style
-            "saved_playlists",          // playlists kept as references, both modes
-            "hidden_playlists",         // playlists the user told Koda not to show
-            "playlist_modes",           // playlists kept to music or video mode
-            "ivor_track_loudness",      // measured per-track gain
             "koda_icon_styles",         // icon looks the user mixed themselves
             "koda_player_layouts"       // custom player layouts (PlayerLayoutStore)
         )
@@ -111,12 +82,126 @@ class BackupRepository(context: Context) {
          */
         private val EXCLUDED_PREFERENCE_KEYS: Map<String, Set<String>> = mapOf(
             "ivor_music_theme_prefs" to setOf(
+                // Retired keys can still be present on disk or in older archives.
+                "auto_load_queue",
+                "cache_enabled",
+                "caption_background",
+                "caption_language_code",
+                "caption_text_color",
+                "caption_text_size",
+                "captions_enabled",
+                "compact_video_home",
+                "content_region",
+                "default_video_quality",
+                "discord_presence",
+                "download_music_lyrics",
+                "download_music_quality",
+                "download_video_quality",
+                "fast_subscription_feed",
+                "hide_watched_in_feed",
+                "home_hidden_sections",
+                "home_mode_toggle_enabled",
+                "home_top_bar_always_downloads",
+                "inline_previews",
+                "last_music_tab",
+                "last_video_tab",
+                "live_download_updates",
+                "load_local_songs",
+                "load_local_songs_default_migrated",
+                "local_only_mode",
+                "lyrics_allow_plain_text",
+                "lyrics_disabled_providers",
+                "lyrics_prefer_synced",
+                "lyrics_provider_order",
+                "lyrics_remote_enabled",
+                "max_cache_size_mb",
+                "motion_artwork",
+                "motion_artwork_quality",
+                "motion_artwork_wifi_only",
+                "music_quality_mobile",
+                "music_quality_wifi",
+                "normalize_volume",
+                "onboarding_completed",
+                "pip_buttons",
+                "playback_preload_enabled",
+                "prefer_hdr_video",
+                "private_downloads",
+                "queue_skip_recently_played",
+                "remember_video_brightness",
+                "return_dislike",
+                "save_video_history",
+                "shorts_auto_advance",
+                "shorts_cache_enabled",
+                "shorts_enabled",
+                "shorts_hard_block",
+                "shorts_hidden_actions",
+                "show_related_videos",
+                "sponsorblock_actions",
+                "sponsorblock_enabled",
+                "sponsorblock_min_duration",
+                "sponsorblock_notice",
+                "sponsorblock_seekbar",
+                "spotlight_home",
+                "start_mode",
+                "start_tab",
+                "subscribe_target",
+                "subscription_feed_order",
+                "subscription_feed_period",
+                "subscription_refresh_minutes",
+                "subscription_source",
+                "timed_comments_enabled",
+                "upload_notifications_enabled",
+                "video_autoplay",
+                "video_brightness",
+                "video_cache_enabled",
+                "video_centre_buttons",
+                "video_controls_hide_seconds",
+                "video_double_tap_middle_pause",
+                "video_feed_explore",
+                "video_feed_hide_restricted",
+                "video_feed_hide_watched_home",
+                "video_feed_live",
+                "video_feed_posts",
+                "video_frame_interpolation",
+                "video_frame_interpolation_max_fps",
+                "video_frame_interpolation_player_on",
+                "video_gesture_brightness",
+                "video_gesture_hold_speed",
+                "video_gesture_hold_speed_rate",
+                "video_gesture_volume",
+                "video_home_destination_order",
+                "video_home_visible_destinations",
+                "video_list_layout",
+                "video_mode",
+                "video_playback_speed",
+                "video_quality_mobile",
+                "video_quality_wifi",
+                "video_recommendations_enabled",
+                "video_repeat",
+                "video_shader_preset",
+                "video_shaders_brightness",
+                "video_shaders_contrast",
+                "video_shaders_custom_code",
+                "video_shaders_enabled",
+                "video_shaders_saturation",
+                "video_shaders_sharpness",
+                "video_show_captions",
+                "video_show_fullscreen",
+                "video_show_pip_button",
+                "video_show_screen_lock",
+                "video_show_speed_shortcut",
+                "video_skip_seconds",
+                "video_time_display",
                 "last_song_id",
                 "last_song_title",
                 "last_song_artist",
                 "last_song_album",
                 "last_song_artwork",
-                "last_song_duration"
+                "last_song_duration",
+                "last_song_uri",
+                "last_song_album_id",
+                "last_song_release_year",
+                "last_song_release_type",
             )
         )
 
@@ -129,25 +214,14 @@ class BackupRepository(context: Context) {
          */
         private val BACKED_UP_DIRECTORIES = listOf(
             "playlists",        // local music playlists, songs embedded
-            "playlist_covers",  // generated and chosen artwork
-            "video_playlists"   // local video playlists, videos embedded
+            "playlist_covers"   // generated and chosen artwork
         )
 
         /**
          * Individual files under `filesDir`.
          *
-         * `audio_profiles.json` and the loudness preferences are measurements
-         * of the audio itself, not of this device: they cost a download and an
-         * analysis pass to reacquire, and they are correct anywhere.
-         *
-         * Deliberately absent: `playback_session.json`, `playback_position.json`
-         * and `video_playback_session.json`, which are where you were in a queue
-         * and belong to a session; `downloaded_songs_metadata.json` /
-         * `downloaded_videos_metadata.json`, because the media they point at
-         * is not in the file and a restored index of downloads that are not
-         * there is worse than no index; and `play_history*.json` /
-         * `liked_songs_meta*.json`, which are one file per profile and travel
-         * in [collectProfileData].
+         * Playback position belongs to a session. Listening history and
+         * likes travel by profile ID in [collectProfileData].
          */
         private val BACKED_UP_FILES = listOf(
             "audio_profiles.json"     // measured envelopes, for AutoMix
@@ -164,14 +238,8 @@ class BackupRepository(context: Context) {
 
         /** Names used by the restore preview and the manifest. */
         const val COUNT_PLAYLISTS = "playlists"
-        const val COUNT_VIDEO_PLAYLISTS = "videoPlaylists"
-        const val COUNT_SAVED_PLAYLISTS = "savedPlaylists"
         const val COUNT_LIKED_SONGS = "likedSongs"
         const val COUNT_PLAY_HISTORY = "playHistory"
-        const val COUNT_WATCH_HISTORY = "watchHistory"
-        const val COUNT_SUBSCRIPTIONS = "localSubscriptions"
-        const val COUNT_BLOCKED = "blockedChannels"
-        const val COUNT_HIDDEN = "hiddenVideos"
         const val COUNT_PROFILES = "profiles"
         const val COUNT_SETTINGS = "settings"
 
@@ -222,13 +290,8 @@ class BackupRepository(context: Context) {
             profiles = profiles.map { profile ->
                 BackupProfile(
                     id = profile.id,
-                    kind = profile.kind.name,
                     name = profile.name,
-                    handle = profile.handle,
-                    avatarUrl = profile.avatarUrl,
-                    datasyncId = profile.datasyncId,
-                    addedAt = profile.addedAt,
-                    pageId = profile.pageId
+                    addedAt = profile.addedAt
                 )
             },
             activeProfileId = profileManager.activeProfileId.value.takeIf { it.isNotBlank() },
@@ -277,27 +340,11 @@ class BackupRepository(context: Context) {
      * The profile-scoped stores, read for every profile in the roster rather
      * than only the active one.
      *
-     * [ProfileManager.profileScopedKey] is a pure function of the profile id,
-     * so the keys for a profile that is not currently active can be computed
-     * without switching to it - which is the only reason a backup can carry
-     * more than one identity's subscriptions.
+     * The stores resolve their keys from the profile ID without switching.
      */
     private fun collectProfileData(profiles: List<Profile>): Map<String, BackupProfileData> {
-        val legacyId = ProfileManager.legacyProfileId(appContext)
-        val subs = appContext.getSharedPreferences("local_subscriptions", Context.MODE_PRIVATE)
-        val blocklist = appContext.getSharedPreferences("not_interested", Context.MODE_PRIVATE)
-        val history = appContext.getSharedPreferences(
-            VideoHistoryRepository.PREFS_NAME,
-            Context.MODE_PRIVATE
-        )
-
         val liked = appContext.getSharedPreferences(LikedSongsRepository.PREFS_NAME, Context.MODE_PRIVATE)
         val searches = appContext.getSharedPreferences(SearchHistoryRepository.PREFS_NAME, Context.MODE_PRIVATE)
-        val uploads = appContext.getSharedPreferences(UploadCheckRepository.PREFS_NAME, Context.MODE_PRIVATE)
-        val taste = appContext.getSharedPreferences(TasteProfileStore.PREFS_NAME, Context.MODE_PRIVATE)
-
-        fun scoped(base: String, profileId: String) =
-            ProfileManager.profileScopedKey(base, profileId, legacyId)
 
         fun readText(file: File): String? =
             runCatching { file.takeIf { it.isFile }?.readText() }
@@ -307,22 +354,6 @@ class BackupRepository(context: Context) {
 
         return profiles.associate { profile ->
             profile.id to BackupProfileData(
-                subscriptions = subs.getString(scoped("subscriptions", profile.id), null),
-                subscriptionGroups = subs.getString(scoped("groups", profile.id), null),
-                hiddenVideos = blocklist.getString(scoped("hidden_videos", profile.id), null),
-                blockedChannels = blocklist.getString(scoped("blocked_channels", profile.id), null),
-                watchHistory = history.getString(
-                    scoped(VideoHistoryRepository.KEY_HISTORY, profile.id),
-                    null
-                ),
-                removedFromHistory = history.getStringSet(
-                    scoped(VideoHistoryRepository.KEY_HIDDEN, profile.id),
-                    null
-                )?.takeIf { it.isNotEmpty() },
-                resumePositions = history.getString(
-                    scoped(VideoHistoryRepository.KEY_RESUME_POSITIONS, profile.id),
-                    null
-                ),
                 // As the array every build reads, not the on-device line format.
                 playHistory = StatsRepository.exportForBackup(StatsRepository.historyFileFor(appContext, profile.id)),
                 likedSongIds = liked.getStringSet(
@@ -334,14 +365,6 @@ class BackupRepository(context: Context) {
                     SearchHistoryRepository.keyFor(appContext, profile.id),
                     null
                 )?.takeIf { it.isNotBlank() },
-                tasteProfile = taste.getString(
-                    TasteProfileStore.keyFor(appContext, profile.id),
-                    null
-                )?.takeIf { it.isNotBlank() },
-                uploadMutes = uploads.getStringSet(
-                    UploadCheckRepository.mutedKeyFor(appContext, profile.id),
-                    null
-                )?.takeIf { it.isNotEmpty() }?.toSet()
             )
         }.filterValues { !it.isEmpty }
     }
@@ -386,21 +409,8 @@ class BackupRepository(context: Context) {
 
         return mapOf(
             COUNT_PLAYLISTS to files.count { it.path.startsWith("playlists/") },
-            COUNT_VIDEO_PLAYLISTS to files.count { it.path.startsWith("video_playlists/") },
-            COUNT_SAVED_PLAYLISTS to arrayLength(
-                (preferences["saved_playlists"]?.get("playlists") as? PreferenceValue.Text)?.value
-            ),
-            // Summed across profiles, like watch history below: both moved
-            // into the per-profile section in format 2.
             COUNT_LIKED_SONGS to profileData.values.sumOf { it.likedSongIds?.size ?: 0 },
             COUNT_PLAY_HISTORY to profileData.values.sumOf { arrayLength(it.playHistory) },
-            // Summed across profiles now that history is per-profile, the same
-            // way subscriptions and the blocklist already were. Reading it out
-            // of the raw preference map would silently report zero.
-            COUNT_WATCH_HISTORY to profileData.values.sumOf { arrayLength(it.watchHistory) },
-            COUNT_SUBSCRIPTIONS to profileData.values.sumOf { arrayLength(it.subscriptions) },
-            COUNT_BLOCKED to profileData.values.sumOf { arrayLength(it.blockedChannels) },
-            COUNT_HIDDEN to profileData.values.sumOf { arrayLength(it.hiddenVideos) },
             COUNT_PROFILES to profiles.size,
             COUNT_SETTINGS to (preferences["ivor_music_theme_prefs"]?.size ?: 0)
         )
@@ -427,28 +437,19 @@ class BackupRepository(context: Context) {
      * Replaces this install's data with [snapshot].
      *
      * Everything in the two allowlists is cleared first, so a restore does not
-     * leave a playlist or a blocked channel behind that the backup did not
-     * have. The caller is expected to restart the process immediately
+     * leave a playlist behind that the backup did not have. The caller is
+     * expected to restart the process immediately
      * afterwards; see the class doc for why.
      */
     suspend fun apply(snapshot: BackupSnapshot): RestoreResult = withContext(Dispatchers.IO) {
         try {
             val profileMap = restoreProfiles(snapshot)
             restorePreferences(snapshot)
-            restoreProfileData(snapshot, profileMap)
+            restoreProfileHistory(snapshot, profileMap)
             restoreFiles(snapshot)
-            // The restored roster can land the app on a different identity to
-            // the one it was on a moment ago, and visitorData is the anti-bot
-            // token that identity was minted under. AccountSwitcher already
-            // documents what carrying a stale or shared one across costs
-            // (`LOGIN_REQUIRED`), and this is the same move: drop it and let it
-            // re-mint. Committed, because the process is about to go and the
-            // persisted copy would otherwise outlive it.
-            YouTubeRepository.invalidateSessionScopedCaches(appContext, commitNow = true)
             RestoreResult(
                 success = true,
-                restoredProfiles = profileMap.size,
-                signInNeeded = snapshot.profiles.count { it.kind == ProfileKind.YOUTUBE.name }
+                restoredProfiles = profileMap.size
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -462,13 +463,7 @@ class BackupRepository(context: Context) {
      * Puts the roster back and works out which local profile each backup
      * profile's data belongs to.
      *
-     * Merged rather than replaced: a profile already here keeps its cookies,
-     * because the file has none to replace them with and signing someone out
-     * of an account they are using is not something a restore should do. A
-     * backup profile is recognised as one already present first by id (the
-     * same install, restored onto itself after a data wipe) and then by
-     * `datasyncId` (the same Google account, added by hand on this device),
-     * and only otherwise created.
+     * Profiles from older archives keep their IDs and names as local identities.
      *
      * @return backup profile id to the local profile id its data should be
      * written under.
@@ -482,30 +477,15 @@ class BackupRepository(context: Context) {
 
         for (backup in snapshot.profiles) {
             val match = existing.firstOrNull { it.id == backup.id }
-                ?: backup.datasyncId?.let { sync ->
-                    existing.firstOrNull { it.datasyncId == sync }
-                }
             if (match != null) {
                 mapping[backup.id] = match.id
                 continue
             }
-            val kind = runCatching { ProfileKind.valueOf(backup.kind) }
-                .getOrDefault(ProfileKind.LOCAL)
             additions.add(
                 Profile(
                     id = backup.id,
-                    kind = kind,
                     name = backup.name,
-                    handle = backup.handle,
-                    avatarUrl = backup.avatarUrl,
-                    datasyncId = backup.datasyncId,
-                    pageId = backup.pageId,
-                    addedAt = backup.addedAt.takeIf { it > 0L } ?: System.currentTimeMillis(),
-                    // A restored YouTube profile has an identity and no
-                    // session, which is exactly what the expired badge already
-                    // means: the row shows the account and asks to be signed
-                    // into again, rather than pretending to be connected.
-                    expired = kind == ProfileKind.YOUTUBE
+                    addedAt = backup.addedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
                 )
             )
             mapping[backup.id] = backup.id
@@ -516,10 +496,9 @@ class BackupRepository(context: Context) {
         // what a new phone is - and leaving it behind puts an empty row beside
         // the restored one, usually under the identical name, since both are
         // called "No account" by default. So it is dropped, but only when it is
-        // genuinely untouched: the sole profile, local, and not something the
-        // backup matched onto.
+        // the sole default profile and the backup did not match it.
         val soleDefault = existing.singleOrNull()
-            ?.takeIf { it.isLocal && it.name == ProfileManager.DEFAULT_LOCAL_NAME }
+            ?.takeIf { it.name == ProfileManager.DEFAULT_LOCAL_NAME }
             ?.takeIf { candidate -> mapping.values.none { it == candidate.id } }
         val dropping = setOfNotNull(soleDefault?.id.takeIf { additions.isNotEmpty() })
 
@@ -529,8 +508,7 @@ class BackupRepository(context: Context) {
 
         // Land on the identity the backup was being used under. Without this a
         // restore onto a fresh install leaves the data scoped to a profile
-        // nothing is looking at, and the subscriptions and blocklist read as
-        // empty even though they restored correctly. Falling back to any
+        // nothing is looking at. Fall back to any
         // restored profile rather than none, because the alternative is coming
         // back active on a profile that was just dropped.
         val landOn = snapshot.activeProfileId?.let { mapping[it] }
@@ -544,7 +522,9 @@ class BackupRepository(context: Context) {
         for (fileName in PREFERENCE_FILES) {
             val prefs = appContext.getSharedPreferences(fileName, Context.MODE_PRIVATE)
             val editor = prefs.edit().clear()
+            val excluded = EXCLUDED_PREFERENCE_KEYS[fileName].orEmpty()
             snapshot.preferences[fileName]?.forEach { (key, value) ->
+                if (key in excluded) return@forEach
                 when (value) {
                     is PreferenceValue.Text -> editor.putString(key, value.value)
                     is PreferenceValue.Integer -> editor.putInt(key, value.value)
@@ -561,80 +541,16 @@ class BackupRepository(context: Context) {
     }
 
     /**
-     * Writes each profile's subscriptions and blocklist under the key *this*
-     * device computes for the profile they landed on.
-     *
-     * The suffix cannot be carried across from the backup, because the profile
-     * migrated from a pre-profiles install keeps the un-suffixed key and which
-     * profile that is differs per device. The same goes for the stores keyed
-     * by [ProfileManager.historyOwnerProfileId].
-     */
-    private fun restoreProfileData(snapshot: BackupSnapshot, profileMap: Map<String, String>) {
-        restoreProfileHistory(snapshot, profileMap)
-        val legacyId = ProfileManager.legacyProfileId(appContext)
-        val subs = appContext.getSharedPreferences("local_subscriptions", Context.MODE_PRIVATE)
-        val blocklist = appContext.getSharedPreferences("not_interested", Context.MODE_PRIVATE)
-        val history = appContext.getSharedPreferences(
-            VideoHistoryRepository.PREFS_NAME,
-            Context.MODE_PRIVATE
-        )
-
-        val subsEditor = subs.edit().clear()
-        val blocklistEditor = blocklist.edit().clear()
-        val historyEditor = history.edit().clear()
-
-        for ((backupId, data) in snapshot.profileData) {
-            val localId = profileMap[backupId] ?: continue
-            fun key(base: String) = ProfileManager.profileScopedKey(base, localId, legacyId)
-            data.subscriptions?.let { subsEditor.putString(key("subscriptions"), it) }
-            data.subscriptionGroups?.let { subsEditor.putString(key("groups"), it) }
-            data.hiddenVideos?.let { blocklistEditor.putString(key("hidden_videos"), it) }
-            data.blockedChannels?.let { blocklistEditor.putString(key("blocked_channels"), it) }
-            data.watchHistory?.let {
-                historyEditor.putString(key(VideoHistoryRepository.KEY_HISTORY), it)
-            }
-            data.removedFromHistory?.let {
-                historyEditor.putStringSet(key(VideoHistoryRepository.KEY_HIDDEN), it)
-            }
-            data.resumePositions?.let {
-                historyEditor.putString(key(VideoHistoryRepository.KEY_RESUME_POSITIONS), it)
-            }
-        }
-
-        subsEditor.commit()
-        blocklistEditor.commit()
-        historyEditor.commit()
-    }
-
-    /**
-     * Listening history, likes and search history for every profile, and the
-     * upload mute lists.
-     *
-     * Replaces, like everything else here: every profile's copy is cleared
-     * first, files included, so nothing the backup did not have survives.
-     *
-     * A version-1 file carries the first three device-wide, from before they
-     * were per-profile. That copy goes to the profile the restore lands on -
-     * the one the backup was being used under - which is the rule the upgrade
-     * itself followed. It carries no mute lists at all, so for one of those the
-     * mutes already here are left alone rather than replaced with nothing.
+     * Replaces listening history, likes and searches. Version-1 archives
+     * carry a single device-wide copy, restored onto the active profile.
      */
     private fun restoreProfileHistory(snapshot: BackupSnapshot, profileMap: Map<String, String>) {
         val perProfile = snapshot.manifest.formatVersion >= BackupTransfer.FORMAT_PROFILE_HISTORY
         val liked = appContext.getSharedPreferences(LikedSongsRepository.PREFS_NAME, Context.MODE_PRIVATE)
         val searches = appContext.getSharedPreferences(SearchHistoryRepository.PREFS_NAME, Context.MODE_PRIVATE)
-        val uploads = appContext.getSharedPreferences(UploadCheckRepository.PREFS_NAME, Context.MODE_PRIVATE)
 
         val likedEditor = liked.edit().clear()
         val searchEditor = searches.edit().clear()
-        // Only a backup that knows about taste replaces it: an older one says
-        // nothing either way, and clearing on its word would lose the picks.
-        val tasteEditor = appContext
-            .getSharedPreferences(TasteProfileStore.PREFS_NAME, Context.MODE_PRIVATE).edit()
-        val uploadEditor = uploads.edit()
-        if (perProfile) {
-            uploads.all.keys.filter(UploadCheckRepository::isMutedKey).forEach(uploadEditor::remove)
-        }
         filesDir.listFiles()?.forEach { file ->
             if (ProfileManager.isHistoryScopedFileName(file.name, StatsRepository.HISTORY_FILE_BASE, "json") ||
                 ProfileManager.isHistoryScopedFileName(file.name, LikedSongsRepository.SONGS_FILE_BASE, "json")
@@ -659,12 +575,6 @@ class BackupRepository(context: Context) {
                 data.searchHistory?.let {
                     searchEditor.putString(SearchHistoryRepository.keyFor(appContext, localId), it)
                 }
-                data.tasteProfile?.let {
-                    tasteEditor.putString(TasteProfileStore.keyFor(appContext, localId), it)
-                }
-                data.uploadMutes?.let {
-                    uploadEditor.putStringSet(UploadCheckRepository.mutedKeyFor(appContext, localId), it)
-                }
             }
         } else {
             val landedOn = ProfileManager.requireActiveProfileId(appContext)
@@ -686,8 +596,6 @@ class BackupRepository(context: Context) {
 
         likedEditor.commit()
         searchEditor.commit()
-        tasteEditor.commit()
-        uploadEditor.commit()
     }
 
     /**
@@ -781,7 +689,5 @@ private val COVER_URI_PATTERN = Regex("file://[^\"]*/playlist_covers/([^\"/]+)")
 data class RestoreResult(
     val success: Boolean,
     val restoredProfiles: Int = 0,
-    /** How many restored identities are YouTube accounts needing a fresh sign-in. */
-    val signInNeeded: Int = 0,
     val error: String? = null
 )

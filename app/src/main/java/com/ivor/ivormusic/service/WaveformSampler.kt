@@ -31,7 +31,6 @@ internal class WaveformSampler(
     private val context: Context,
     private val enabled: StateFlow<Boolean>,
     private val player: () -> Player,
-    private val cacheEnabled: () -> Boolean,
 ) {
     /** Runs for as long as the calling coroutine does. */
     suspend fun run() {
@@ -79,30 +78,8 @@ internal class WaveformSampler(
     }
 
     /**
-     * Measure the whole of whatever is playing.
-     *
-     * The URI is taken from the player rather than resolved again here: by the
-     * time an item is current it already carries the source playback is
-     * reading, which is the one thing this needs and the one thing this must
-     * not re-derive - a second resolution would be a second stream URL, cached
-     * under the same key, for the same song.
-     *
-     * A placeholder is skipped rather than waited on - resolution has not
-     * finished, and the next poll picks up the real URI - and an error URI
-     * means it never will. The `cached` sentinel is deliberately *not* skipped:
-     * it is only ever handed out for a song already whole on disk, which is the
-     * cheapest song there is to measure, and the analyzer reads it back through
-     * the same cache under the same key without touching the network.
-     *
-     * **Once the playing song is measured, the next one is.** A waveform that
-     * arrives a few seconds into every track is one that is missing whenever
-     * somebody looks, so the song the player will reach next is measured while
-     * this one plays and its bar is there on the first frame. Only with the
-     * music cache on, where those bytes are the ones the next song then plays
-     * from; with it off that would be a whole song fetched and thrown away per
-     * track. The analyzer runs one pass at a time and a request for the playing
-     * song replaces any other, so looking ahead can never delay the bar on
-     * screen.
+     * Measure the playing song first, then its successor so the bar can
+     * show the new track's envelope on the first frame.
      */
     private suspend fun analyzeSongs() {
         while (currentCoroutineContext().isActive) {
@@ -114,7 +91,6 @@ internal class WaveformSampler(
                 request(item, current.duration.takeIf { it != C.TIME_UNSET && it > 0L })
                 continue
             }
-            if (!cacheEnabled()) continue
             val nextIndex = current.nextMediaItemIndex
             if (nextIndex == C.INDEX_UNSET || nextIndex >= current.mediaItemCount) continue
             val next = current.getMediaItemAt(nextIndex)
@@ -125,14 +101,12 @@ internal class WaveformSampler(
     }
 
     private fun request(item: MediaItem, durationMs: Long?) {
-        val uri = item.localConfiguration?.uri ?: return
-        if (uri.toString().startsWith(MusicStreamResolver.PLACEHOLDER_PREFIX) || uri.scheme == "error") return
+        val uri = item.localConfiguration?.uri?.takeIf { it.isDeviceMediaUri() } ?: return
         WaveformAnalyzer.request(
             context = context,
             songId = item.mediaId,
             uri = uri,
             durationMs = durationMs,
-            musicCacheEnabled = cacheEnabled(),
         )
     }
 
@@ -145,14 +119,6 @@ internal class WaveformSampler(
          */
         const val SAMPLE_MS = 100L
 
-        /**
-         * How often the whole-song measurement looks for something new to
-         * measure. A poll rather than a media-item listener because the thing
-         * it waits for is not a transition: a YouTube song enters the queue as
-         * a placeholder and gains its real URI when resolution replaces the
-         * source under it, which emits nothing. Half a second is far below how
-         * long a decode takes, so nothing is gained by noticing sooner.
-         */
         const val ANALYSIS_POLL_MS = 500L
     }
 }

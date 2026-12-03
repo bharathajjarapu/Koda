@@ -71,7 +71,6 @@ import com.ivor.ivormusic.data.LyricsResult
 import com.ivor.ivormusic.data.isUnknownAlbum
 import com.ivor.ivormusic.data.isUnknownArtist
 import com.ivor.ivormusic.data.isUnknownTitle
-import com.ivor.ivormusic.data.PlaylistDisplayItem
 import com.ivor.ivormusic.data.queuePlaylistDateText
 import com.ivor.ivormusic.data.playerlayout.ButtonLook
 import com.ivor.ivormusic.data.playerlayout.LayoutAction
@@ -90,7 +89,7 @@ import kotlin.math.roundToInt
  * - Large carousel album art (tap to play/pause, swipe to change tracks)
  * - Song title and artist centered below
  * - Slider progress bar
- * - HorizontalFloatingToolbar at the bottom for actions (shuffle, repeat, favorite, download)
+ * - HorizontalFloatingToolbar at the bottom for actions (shuffle, repeat, favorite)
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -98,12 +97,8 @@ fun GesturePlayerSheetContent(
     viewModel: PlayerViewModel,
     ambientBackground: Boolean = true,
     onCollapse: () -> Unit,
-    onLoadMore: () -> Unit = {},
     onArtistClick: (String) -> Unit = {},
-    /** Hand this song to the video player; null where there is no video pipeline. */
-    onWatchAsVideo: (() -> Unit)? = null,
     onAlbumClick: (String) -> Unit = {},
-    onOpenAlbum: (com.ivor.ivormusic.data.PlaylistDisplayItem) -> Unit = {}
 ) {
     // Back is handled once by ExpandablePlayer, which previews the collapse
     // as a gesture instead of firing at the end of one. A BackHandler here
@@ -125,8 +120,6 @@ fun GesturePlayerSheetContent(
     // Lyrics state
     val lyricsResult by viewModel.lyricsResult.collectAsState()
     
-    // Load more state
-    val isLoadingMore by viewModel.isLoadingMore.collectAsState()
     
     var showQueue by rememberPlayerQueueOpen()
     var showLyrics by remember { mutableStateOf(false) }
@@ -159,11 +152,6 @@ fun GesturePlayerSheetContent(
                     onQueueItemClick = { item -> viewModel.skipToQueueItem(item.id) },
                     onCollapse = onCollapse,
                     onBackToPlayer = { showQueue = false },
-                    onLoadMore = onLoadMore,
-                    isLoadingMore = isLoadingMore,
-                    isDownloaded = { id -> viewModel.isDownloaded(id) },
-                    isDownloading = { id -> viewModel.isDownloading(id) },
-                    isLocalOriginal = { song -> viewModel.isLocalOriginal(song) },
                     onSaveQueue = { name, description, onSaved ->
                         viewModel.saveQueueAsPlaylist(name, description, onSaved)
                     },
@@ -198,7 +186,6 @@ fun GesturePlayerSheetContent(
                     onToggleShuffle = { viewModel.toggleShuffle() },
                     onToggleRepeat = { viewModel.toggleRepeat() },
                     onToggleFavorite = { viewModel.toggleCurrentSongLike() },
-                    onToggleDownload = { currentSong?.let { viewModel.toggleDownload(it) } },
                     sleepTimerActive = sleepTimer.active,
                     onSleepTimerClick = sleepTimer.open,
                     onPlayPauseToggle = {
@@ -210,9 +197,6 @@ fun GesturePlayerSheetContent(
                         viewModel.skipToQueueItem(item.id)
                     },
 
-                    isDownloaded = currentSong?.let { viewModel.isDownloaded(it.id) } ?: false,
-                    isDownloading = currentSong?.let { viewModel.isDownloading(it.id) } ?: false,
-                    isLocalOriginal = currentSong?.let { viewModel.isLocalOriginal(it) } ?: false,
                     primaryColor = primaryColor,
                     onSurfaceColor = onSurfaceColor,
                     onSurfaceVariantColor = onSurfaceVariantColor
@@ -230,9 +214,7 @@ fun GesturePlayerSheetContent(
                 viewModel = viewModel,
                 onDismiss = { showOptions = false },
                 onArtistClick = onArtistClick,
-                onWatchAsVideo = onWatchAsVideo,
                 onAlbumClick = onAlbumClick,
-                onOpenAlbum = onOpenAlbum
             )
         }
     }
@@ -266,14 +248,10 @@ private fun GestureNowPlayingView(
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onToggleDownload: () -> Unit,
     sleepTimerActive: Boolean,
     onSleepTimerClick: () -> Unit,
     onPlayPauseToggle: () -> Unit,
     onQueueItemChange: (MusicQueueItem) -> Unit,
-    isDownloaded: Boolean,
-    isDownloading: Boolean,
-    isLocalOriginal: Boolean,
     primaryColor: Color,
     onSurfaceColor: Color,
     onSurfaceVariantColor: Color
@@ -296,9 +274,7 @@ private fun GestureNowPlayingView(
         onPrevious = { queue.getOrNull(currentIndex - 1)?.let(onQueueItemChange) }
     )
     
-    val albumArtUrl = currentSong?.highResThumbnailUrl 
-        ?: currentSong?.thumbnailUrl 
-        ?: currentSong?.albumArtUri?.toString()
+    val albumArtUrl = currentSong?.albumArtUri?.toString()
     
     // Use BoxWithConstraints to guard against invalid dimensions during transitions
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -590,14 +566,10 @@ private fun GestureNowPlayingView(
                     shuffleModeEnabled = shuffleModeEnabled,
                     repeatMode = repeatMode,
                     isFavorite = isFavorite,
-                    isDownloaded = isDownloaded,
-                    isDownloading = isDownloading,
-                    isLocalOriginal = isLocalOriginal,
                     onShowOptions = onShowOptions,
                     onToggleShuffle = onToggleShuffle,
                     onToggleRepeat = onToggleRepeat,
                     onToggleFavorite = onToggleFavorite,
-                    onToggleDownload = onToggleDownload,
                     sleepTimerActive = sleepTimerActive,
                     onSleepTimerClick = onSleepTimerClick,
                     primaryColor = primaryColor,
@@ -623,14 +595,10 @@ internal fun GesturePlayerToolbar(
     shuffleModeEnabled: Boolean,
     repeatMode: Int,
     isFavorite: Boolean,
-    isDownloaded: Boolean,
-    isDownloading: Boolean,
-    isLocalOriginal: Boolean,
     onShowOptions: () -> Unit,
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onToggleDownload: () -> Unit,
     sleepTimerActive: Boolean,
     onSleepTimerClick: () -> Unit,
     primaryColor: Color,
@@ -692,34 +660,6 @@ internal fun GesturePlayerToolbar(
                     )
                 }
                 
-                if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                    // Download button (or local indicator)
-                    if (isLocalOriginal) {
-                        IconButton(onClick = {}) {
-                            Icon(
-                                imageVector = Icons.Rounded.Smartphone,
-                                contentDescription = "Local File"
-                            )
-                        }
-                    } else {
-                        IconToggleButton(
-                            checked = isDownloaded,
-                            onCheckedChange = { onToggleDownload() }
-                        ) {
-                            if (isDownloading) {
-                                CircularWavyProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = primaryColor
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (isDownloaded) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
-                                    contentDescription = if (isDownloaded) "Downloaded" else "Download"
-                                )
-                            }
-                        }
-                    }
-                }
 
                 // Sleep timer
                 IconButton(onClick = onSleepTimerClick) {
@@ -881,9 +821,7 @@ internal fun SwipeableAlbumCarousel(
                 // Is this the "current" centered album?
                 val isCentered = distanceFromCenter < 0.5f
                 
-                val imgUrl = song.highResThumbnailUrl 
-                    ?: song.thumbnailUrl 
-                    ?: song.albumArtUri?.toString()
+                val hasArt = song.albumArtUri != null
                 
                 // Use key for stable identity
                 key(queueItem.id) {
@@ -907,10 +845,9 @@ internal fun SwipeableAlbumCarousel(
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
                             // Album art with stable loading
-                            if (imgUrl != null) {
+                            if (hasArt) {
                                 PlayerArtwork(
                                     song = song,
-                                    motionEligible = isCentered,
                                     contentDescription = song.title,
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -920,7 +857,7 @@ internal fun SwipeableAlbumCarousel(
                             }
                             
                             // Fallback gradient if no image
-                            if (imgUrl == null) {
+                            if (!hasArt) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -1019,7 +956,7 @@ internal fun SingleAlbumArt(
             shadowElevation = 16.dp
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                val artSong = song?.takeIf { it.thumbnailUrl != null || it.albumArtUri != null }
+                val artSong = song?.takeIf { it.albumArtUri != null }
 
                 if (artSong != null) {
                     PlayerArtwork(
@@ -1099,11 +1036,6 @@ private fun GestureQueueView(
     onQueueItemClick: (MusicQueueItem) -> Unit,
     onCollapse: () -> Unit,
     onBackToPlayer: () -> Unit,
-    onLoadMore: () -> Unit,
-    isLoadingMore: Boolean,
-    isDownloaded: (String) -> Boolean,
-    isDownloading: (String) -> Boolean,
-    isLocalOriginal: (Song) -> Boolean,
     primaryColor: Color,
     onSurfaceColor: Color,
     onSurfaceVariantColor: Color,
@@ -1268,7 +1200,7 @@ private fun GestureQueueView(
                                         .padding(bottom = 16.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    val hasArt = song.thumbnailUrl != null || song.albumArtUri != null
+                                    val hasArt = song.albumArtUri != null
 
                                     Surface(
                                         modifier = Modifier
@@ -1406,7 +1338,7 @@ private fun GestureQueueView(
                                 
                                 Spacer(modifier = Modifier.width(12.dp))
                                 
-                                val songImgUrl = song.thumbnailUrl ?: song.albumArtUri?.toString()
+                                val songImgUrl = song.albumArtUri
                                 
                                 Surface(
                                     modifier = Modifier.size(56.dp),
@@ -1465,31 +1397,6 @@ private fun GestureQueueView(
                                 
                                 Spacer(modifier = Modifier.width(8.dp))
 
-                                // Download Status Icon
-                                if (isDownloading(song.id)) {
-                                    CircularWavyProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        color = if (isCurrent) primaryColor else onSurfaceVariantColor
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                } else if (isDownloaded(song.id)) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = "Downloaded",
-                                        tint = if (isCurrent) primaryColor else onSurfaceVariantColor,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                } else if (isLocalOriginal(song)) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Smartphone,
-                                        contentDescription = "Local",
-                                        tint = if (isCurrent) primaryColor.copy(alpha = 0.7f) else onSurfaceVariantColor.copy(alpha = 0.7f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                }
-
                                 QueueDragHandle(
                                     state = reorder,
                                     rowKey = key,
@@ -1515,48 +1422,6 @@ private fun GestureQueueView(
                         }
                     }
 
-                    // Load More Button with expressive shape morphing
-                    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) item(key = "gesture_queue_load_more") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Button(
-                                onClick = onLoadMore,
-                                enabled = !isLoadingMore,
-                                shapes = ButtonDefaults.shapes(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                ),
-                                contentPadding = PaddingValues(horizontal = 32.dp, vertical = 16.dp)
-                            ) {
-                                if (isLoadingMore) {
-                                    LoadingIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        polygons = listOf(
-                                            MaterialShapes.Cookie9Sided,
-                                            MaterialShapes.Pill,
-                                            MaterialShapes.Sunny
-                                        )
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(stringResource(R.string.loading), style = MaterialTheme.typography.titleSmall)
-                                } else {
-                                    Icon(
-                                        Icons.AutoMirrored.Filled.QueueMusic, 
-                                        contentDescription = null, 
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Text(stringResource(R.string.load_more), style = MaterialTheme.typography.titleSmall)
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -1737,32 +1602,24 @@ internal fun GestureTitle(
 
 /**
  * Gesture's floating toolbar as a block: Like as its button, then shuffle,
- * repeat, download, the sleep timer and the menu. It is also what a toolbar in
+ * repeat, the sleep timer and the menu. It is also what a toolbar in
  * Koda's own look draws, since it reads in any layout.
  */
 @Composable
 internal fun GestureToolbarBlock(host: LayoutHost) {
     val viewModel = host.viewModel
-    val song by viewModel.currentSong.collectAsState()
     val shuffle by viewModel.shuffleModeEnabled.collectAsState()
     val repeatMode by viewModel.repeatMode.collectAsState()
     val liked by viewModel.isCurrentSongLiked.collectAsState()
-    val downloadingIds by viewModel.downloadingIds.collectAsState()
-    val downloadedSongs by viewModel.downloadedSongs.collectAsState()
-    val current = song
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         GesturePlayerToolbar(
             shuffleModeEnabled = shuffle,
             repeatMode = repeatMode,
             isFavorite = liked,
-            isDownloaded = current != null && downloadedSongs.any { it.id == current.id },
-            isDownloading = current != null && current.id in downloadingIds,
-            isLocalOriginal = current != null && viewModel.isLocalOriginal(current),
             onShowOptions = { host.onAction(LayoutAction.OPTIONS) },
             onToggleShuffle = { host.onAction(LayoutAction.SHUFFLE) },
             onToggleRepeat = { host.onAction(LayoutAction.REPEAT) },
             onToggleFavorite = { host.onAction(LayoutAction.LIKE) },
-            onToggleDownload = { host.onAction(LayoutAction.DOWNLOAD) },
             sleepTimerActive = host.sleepTimerActive,
             onSleepTimerClick = { host.onAction(LayoutAction.SLEEP_TIMER) },
             primaryColor = MaterialTheme.colorScheme.primary,
@@ -1780,13 +1637,13 @@ internal fun GestureToolbarBlock(host: LayoutHost) {
 internal fun GestureSkinBlock(
     block: LayoutBlock,
     host: LayoutHost,
-    motionArtwork: Boolean,
+    primaryCover: Boolean,
     fallback: @Composable (LayoutInk) -> Unit,
 ) {
     val song by host.viewModel.currentSong.collectAsState()
     val scheme = MaterialTheme.colorScheme
     when (block.kind) {
-        LayoutBlockKind.COVER -> GestureSkinCover(block, host, song, motionArtwork)
+        LayoutBlockKind.COVER -> GestureSkinCover(block, host, song, primaryCover)
         LayoutBlockKind.TITLE -> SkinTitleFrame(block, host) { frame ->
             GestureTitle(
                 song = song,

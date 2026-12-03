@@ -8,7 +8,6 @@ import androidx.palette.graphics.Palette
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
-import com.ivor.ivormusic.data.googleImageAtSize
 import com.ivor.ivormusic.util.KLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -68,7 +67,7 @@ internal class RecapCoverColours(context: Context) {
         return try {
             val request = ImageRequest.Builder(appContext)
                 // Ask Google's image service for a small one where it can scale.
-                .data(googleImageAtSize(thumbnail, 96) ?: thumbnail)
+                .data(thumbnail)
                 .allowHardware(false) // Palette needs a software bitmap
                 .size(64)
                 .build()

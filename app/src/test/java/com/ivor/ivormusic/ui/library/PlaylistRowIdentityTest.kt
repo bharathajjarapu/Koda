@@ -1,6 +1,7 @@
 package com.ivor.ivormusic.ui.library
 
 import com.ivor.ivormusic.data.Song
+import com.ivor.ivormusic.data.SongSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -8,7 +9,7 @@ import org.junit.Test
 class PlaylistRowIdentityTest {
 
     @Test
-    fun `duplicate videos receive unique stable row identities`() {
+    fun `duplicate songs receive unique stable row identities`() {
         val first = song("same", "First occurrence")
         val second = song("same", "Second occurrence")
         val rows = playlistSongRows(listOf(first, second), "playlist_test")
@@ -19,20 +20,18 @@ class PlaylistRowIdentityTest {
         assertEquals(rows[1].key, reordered[0].key)
         assertEquals(rows[0].key, reordered[1].key)
     }
-
     @Test
-    fun `duplicate videos keep their own set video ids`() {
-        val rows = playlistSongRows(
-            listOf(song("same", "One"), song("other", "Other"), song("same", "Two")),
-            "playlist_test"
-        )
+    fun `restored rows resolve by path and keep their occurrence keys`() {
+        val stored = song("old-id", "Stored").copy(filePath = "/music/track.mp3")
+        val scanned = stored.copy(id = "current-id", title = "Scanned")
+        val idCollision = stored.copy(filePath = "/music/different.mp3")
+        val missing = song("missing", "Missing")
+        val rows = playlistSongRows(listOf(stored, missing, stored), "playlist_test")
 
-        val attached = attachPlaylistSetVideoIds(
-            rows,
-            mapOf("same" to listOf("set-1", "set-2"), "other" to listOf("set-other"))
-        )
+        val visible = visiblePlaylistRows(rows, listOf(scanned, idCollision))
 
-        assertEquals(listOf("set-1", "set-other", "set-2"), attached.map { it.setVideoId })
+        assertEquals(listOf(rows[0].key, rows[2].key), visible.map { it.key })
+        assertEquals(listOf(scanned, scanned), visible.map { it.song })
     }
 
     private fun song(id: String, title: String) = Song(
@@ -40,6 +39,7 @@ class PlaylistRowIdentityTest {
         title = title,
         artist = "Artist",
         album = "Album",
-        duration = 1_000L
+        duration = 1_000L,
+        source = SongSource.LOCAL
     )
 }

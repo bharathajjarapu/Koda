@@ -42,8 +42,7 @@ enum class PlaylistTrackSort(@StringRes val label: Int) {
 
     /**
      * Newest first. Offered only where the order of adding is known: a device
-     * playlist appends, and Liked songs carry the time of each like. A YouTube
-     * playlist's order is its owner's, so it says nothing about when.
+     * playlist appends, and Liked songs carry the time of each like.
      */
     RecentlyAdded(R.string.pl_sort_recent);
 }

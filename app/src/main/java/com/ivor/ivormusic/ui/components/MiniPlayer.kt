@@ -826,17 +826,11 @@ private fun MiniCoverImage(song: Song, modifier: Modifier = Modifier) {
             modifier = Modifier.size(20.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        val model = song.albumArtUri ?: song.highResThumbnailUrl ?: song.thumbnailUrl
-        if (model != null) {
-            coil.compose.AsyncImage(
-                model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
-                    .data(model)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = stringResource(R.string.cd_album_art),
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop
-            )
-        }
+        SongArtwork(
+            song = song,
+            contentDescription = stringResource(R.string.cd_album_art),
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
     }
 }

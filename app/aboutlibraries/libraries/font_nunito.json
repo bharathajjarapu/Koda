@@ -1,0 +1,15 @@
+{
+  "uniqueId": "fonts.google:nunito",
+  "artifactVersion": "",
+  "name": "Nunito",
+  "description": "Nunito typeface, bundled with the app.",
+  "website": "https://github.com/googlefonts/nunito",
+  "developers": [
+    {
+      "name": "The Nunito Project Authors"
+    }
+  ],
+  "licenses": [
+    "ofl_nunito"
+  ]
+}

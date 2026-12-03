@@ -337,7 +337,7 @@ internal fun WidgetEmptyState() {
             EmptyMark(38.dp)
             Spacer(modifier = GlanceModifier.width(12.dp))
             Column {
-                WidgetTitle(widgetString(R.string.app_name), fontSize = 14.sp)
+                WidgetTitle(widgetString(R.string.local_app_name), fontSize = 14.sp)
                 WidgetSubtitle(widgetString(R.string.widget_tap_to_listen), fontSize = 11.sp)
             }
         }
@@ -350,7 +350,7 @@ internal fun WidgetEmptyState() {
     ) {
         EmptyMark(56.dp)
         Spacer(modifier = GlanceModifier.height(10.dp))
-        WidgetTitle(widgetString(R.string.app_name))
+        WidgetTitle(widgetString(R.string.local_app_name))
         Spacer(modifier = GlanceModifier.height(2.dp))
         WidgetSubtitle(widgetString(R.string.widget_tap_to_listen))
     }

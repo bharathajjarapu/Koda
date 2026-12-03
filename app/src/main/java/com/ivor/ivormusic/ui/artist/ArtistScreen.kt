@@ -54,39 +54,30 @@ import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.runtime.collectAsState
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.ripple
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -95,7 +86,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -103,19 +93,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -126,19 +112,12 @@ import androidx.compose.ui.unit.sp
 import com.ivor.ivormusic.R
 import com.ivor.ivormusic.data.ArtistInfo
 import com.ivor.ivormusic.data.ArtistInfoRepository
-import com.ivor.ivormusic.data.ArtistPage
-import com.ivor.ivormusic.data.PlaylistDisplayItem
-import com.ivor.ivormusic.data.SimilarArtist
 import com.ivor.ivormusic.data.Song
 import com.ivor.ivormusic.data.SongSource
-import com.ivor.ivormusic.data.googleImageAtSize
-import com.ivor.ivormusic.data.googleImageCropped
 import com.ivor.ivormusic.data.isUnknownAlbum
 import com.ivor.ivormusic.data.isUnknownArtist
 import com.ivor.ivormusic.data.isUnknownTitle
 import com.ivor.ivormusic.data.sortedInAlbumOrder
-import com.ivor.ivormusic.ui.channel.creatorMetadata
-import com.ivor.ivormusic.ui.components.AvatarImage
 import com.ivor.ivormusic.ui.components.PredictiveBackStack
 import com.ivor.ivormusic.ui.components.SEARCH_FIELD_MIN_ITEMS
 import com.ivor.ivormusic.ui.components.SearchField
@@ -146,20 +125,15 @@ import com.ivor.ivormusic.ui.components.SegmentedFooterShape
 import com.ivor.ivormusic.ui.components.segmentedRowShape
 import com.ivor.ivormusic.ui.components.SongArtwork
 import com.ivor.ivormusic.ui.components.VideoThumbnail
-import com.ivor.ivormusic.ui.components.releaseCaption
 import com.ivor.ivormusic.ui.home.HomeViewModel
 import com.ivor.ivormusic.ui.library.songRowClick
 import com.ivor.ivormusic.ui.theme.MontserratFamily
-import kotlinx.coroutines.launch
 
 /**
  * How the track list under an artist is ordered.
  *
- * [Suggested] is the order the source gave us and stays the default: for a
- * YouTube artist that is roughly popularity, which is the order somebody
- * arriving at an artist they do not know actually wants. The other three exist
- * because a discography of two hundred tracks in popularity order is unusable
- * for the opposite job - finding one song you already have in mind.
+ * [Suggested] keeps the library's track order. The other sorts help locate
+ * a song in a long discography.
  *
  * Deliberately not persisted: a sort is a thing you do to the page you are on,
  * and coming back to a different artist under last week's ordering is a
@@ -202,8 +176,7 @@ private fun List<Song>.arrangedForArtist(sort: ArtistSongSort, query: String): L
 }
 
 /**
- * The sort control: connected toggle buttons, the same segmented shape
- * Spotlight's filters and the SponsorBlock categories use.
+ * The sort control uses connected toggle buttons for one choice at a time.
  *
  * Connected rather than loose chips because these are four mutually exclusive
  * views of one list, which is exactly what M3 Expressive's connected group
@@ -253,11 +226,7 @@ private fun ArtistSortRow(
     }
 }
 
-/**
- * How many of the top songs the overview shows before "See all". Five is what
- * the YouTube Music top-songs shelf itself carries, so the overview shows the
- * shelf and "See all" opens the rest of the discography.
- */
+/** How many songs the overview shows before "See all". */
 private const val POPULAR_SONG_COUNT = 5
 
 /**
@@ -289,53 +258,31 @@ private val ARTIST_WIDE_MIN_WIDTH = 900.dp
 @Composable
 fun ArtistScreen(
     artistName: String,
-    artistId: String? = null,
     songs: List<Song>,
     onBack: () -> Unit,
     onPlayQueue: (List<Song>, Song?) -> Unit,
     /** Play a collection with shuffle mode on; see PlayerViewModel.playQueueShuffled. */
     onShuffleQueue: (List<Song>) -> Unit,
-    onSongClick: (Song) -> Unit,
     onAlbumClick: ((String, List<Song>) -> Unit)? = null,
-    onOpenAlbum: ((com.ivor.ivormusic.data.PlaylistDisplayItem) -> Unit)? = null,
     viewModel: HomeViewModel? = null,
     modifier: Modifier = Modifier,
-    onSongLongPress: ((Song) -> Unit)? = null,
-    /**
-     * Open another artist in place (the "Fans also like" shelf). The Library
-     * keeps one artist route, so this replaces rather than stacks: back
-     * returns to the Library root, the same as every other route here.
-     */
-    onOpenArtist: ((name: String, id: String) -> Unit)? = null,
-    /**
-     * Open a playlist carrying this artist (the "Featured on" shelf) through
-     * the Library's playlist route, the same destination search results use.
-     */
-    onOpenPlaylist: ((PlaylistDisplayItem) -> Unit)? = null,
-    /**
-     * Open this creator's video-mode channel page.
-     *
-     * The other half of the cross-link on the channel screen. The two stay
-     * separate surfaces because a discography and an upload feed are genuinely
-     * different content; they share this link, the channel's avatar, verified
-     * tick and follower count, so arriving at a musician from either mode does
-     * not feel like arriving at two different people.
-     */
-    onOpenChannel: ((channelId: String) -> Unit)? = null
+    onSongLongPress: ((Song) -> Unit)? = null
 ) {
-    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
     val context = LocalContext.current
-    val candidateSongs = if (localEdition && songs.isEmpty() && viewModel != null) {
+    val candidateSongs = if (songs.isEmpty() && viewModel != null) {
         viewModel.songs.collectAsState().value
     } else {
         songs
     }
-    val deviceMatches = remember(artistName, candidateSongs) {
+    val artistSongs = remember(artistName, candidateSongs) {
         candidateSongs.filter {
-            it.source == SongSource.LOCAL && it.artist.equals(artistName, ignoreCase = true)
+            it.source == SongSource.LOCAL && (
+                it.artist.trim().equals(artistName, ignoreCase = true) ||
+                    it.artistCredits.any { credit -> credit.name.equals(artistName, ignoreCase = true) }
+            )
         }
     }
-    val online = if (localEdition && viewModel != null) viewModel.isOnline.collectAsState().value else true
+    val online = viewModel?.isOnline?.collectAsState()?.value ?: true
     var localInfo by remember(artistName, online) { mutableStateOf<ArtistInfo?>(null) }
 
     // Theme colors
@@ -345,150 +292,20 @@ fun ArtistScreen(
     val secondaryTextColor = MaterialTheme.colorScheme.onSurfaceVariant
     val primaryColor = MaterialTheme.colorScheme.primary
 
-    // State for fetched songs
-    var loadedSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
-    val artistSongs = if (localEdition) deviceMatches else loadedSongs
-    var fetchedAlbums by remember { mutableStateOf<List<PlaylistDisplayItem>>(emptyList()) }
-    var fetchedSingles by remember { mutableStateOf<List<PlaylistDisplayItem>>(emptyList()) }
-    // The full artist page behind the lists above: bio, monthly audience,
-    // banner, similar artists and featured playlists. Null for local-library
-    // artists, which never reach the network.
-    var artistPage by remember { mutableStateOf<ArtistPage?>(null) }
-    var isLoading by remember { mutableStateOf(!localEdition) }
-    var isLoadingMore by remember { mutableStateOf(false) }
-    var canLoadMoreRemote by remember { mutableStateOf(true) }
-    var visibleSongCount by remember { mutableIntStateOf(20) }
-    // Both survive rotation but not a change of artist, which is why they are
-    // keyed on the name below rather than only declared here.
+    var visibleSongCount by remember(artistName, candidateSongs) { mutableIntStateOf(20) }
     var songSort by remember(artistName) { mutableStateOf(ArtistSongSort.Suggested) }
     var songQuery by remember(artistName) { mutableStateOf("") }
     // The full, sortable discography is a child page over the overview, so
     // the overview can be the curated page the design asks for without losing
     // any of the list's tools. Closed by a change of artist, like the sort.
-    var showAllSongs by remember(artistName, artistId) { mutableStateOf(false) }
-    var legacyDevicePage by remember { mutableStateOf(false) }
-    val hasLocalSongs = localEdition || legacyDevicePage
-    // This artist's files on the device, kept alongside the streamed page when
-    // one resolved, so opening an artist from a local song still shows them.
-    var deviceSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var showAllDeviceSongs by remember(artistName, artistId) { mutableStateOf(false) }
-    // The canonical UC id behind this artist, once something has resolved one.
-    // Local-only artists never get one, which is why every use of it is guarded
-    // rather than assumed.
-    var resolvedChannelId by remember { mutableStateOf<String?>(null) }
-    var channelHeader by remember {
-        mutableStateOf<com.ivor.ivormusic.data.ChannelHeader?>(null)
-    }
-    val scope = rememberCoroutineScope()
-
-    // Fetch songs - first check local files, then fetch from internet
-    LaunchedEffect(artistName, artistId, songs) {
-        if (localEdition) {
-            visibleSongCount = 20
-            return@LaunchedEffect
-        }
-        isLoading = true
-        visibleSongCount = 20
-        loadedSongs = emptyList()
-        fetchedAlbums = emptyList()
-        fetchedSingles = emptyList()
-        artistPage = null
-
-        val localArtistSongs = deviceMatches
-
-        channelHeader = null
-        resolvedChannelId = null
-        deviceSongs = localArtistSongs
-
-        // A file tagged with an artist used to pin the page to the device: a
-        // single local track by a famous artist hid their whole streamed page.
-        // The streamed page is now tried first and the files ride along on it.
-        // Only an exact name match counts - a device tag is often an obscure
-        // or misspelt credit, and the first search hit for it is somebody
-        // else - and offline goes straight to the files, because the search
-        // blocks and cannot be cut short.
-        val streamedForLocal = if (
-            localArtistSongs.isNotEmpty() &&
-            viewModel != null &&
-            !isUnknownArtist(artistName) &&
-            viewModel.hasNetworkConnection()
-        ) {
-            val exactId = artistId?.takeIf { it.startsWith("UC") }
-                ?: viewModel.searchArtists(artistName)
-                    .firstOrNull { it.name.equals(artistName, ignoreCase = true) }?.id
-            exactId?.let { id -> viewModel.getArtistPage(id)?.let { id to it } }
-                ?.takeIf { (_, page) -> page.songs.isNotEmpty() }
-        } else null
-
-        if (streamedForLocal != null) {
-            val (id, page) = streamedForLocal
-            resolvedChannelId = id
-            artistPage = page
-            loadedSongs = page.songs
-            fetchedAlbums = page.albums
-            fetchedSingles = page.singles
-            legacyDevicePage = false
-            isLoading = false
-        } else if (localArtistSongs.isNotEmpty()) {
-            // Offline, unmatched or unknown: the device page, as before.
-            loadedSongs = localArtistSongs
-            deviceSongs = emptyList()
-            legacyDevicePage = true
-            // Local albums are derived automatically below
-            isLoading = false
-        } else if (viewModel != null) {
-            // Resolve a channel id when the caller only knows the name
-            // (e.g. Library navigation passes the artist name as the id).
-            val resolvedId = artistId?.takeIf { it.startsWith("UC") }
-                ?: viewModel.searchArtists(artistName).let { results ->
-                    (results.firstOrNull { it.name.equals(artistName, ignoreCase = true) }
-                        ?: results.firstOrNull())?.id
-                }
-
-            resolvedChannelId = resolvedId
-            if (resolvedId != null) {
-                // One browse carries songs, both release shelves and the
-                // identity block; the page keeps them split for the sections.
-                val page = viewModel.getArtistPage(resolvedId)
-                artistPage = page
-                loadedSongs = page?.songs.orEmpty()
-                fetchedAlbums = page?.albums.orEmpty()
-                fetchedSingles = page?.singles.orEmpty()
-            }
-            // Fallback: plain name search if the artist page gave nothing
-            if (loadedSongs.isEmpty()) {
-                loadedSongs = viewModel.searchArtistSongs(artistName)
-            }
-            legacyDevicePage = false
-            isLoading = false
-        } else {
-            loadedSongs = emptyList()
-            legacyDevicePage = false
-            isLoading = false
-        }
-    }
-
+    var showAllSongs by remember(artistName) { mutableStateOf(false) }
     LaunchedEffect(artistName, online) {
-        if (localEdition && online && viewModel?.hasNetworkConnection() != false) {
+        if (online && viewModel?.hasNetworkConnection() != false) {
             localInfo = ArtistInfoRepository.info(context, artistName)
         }
     }
 
-    // The identity half the artist browse does not carry - the channel's
-    // avatar, verified tick and subscriber count - from the same channel
-    // browse the video-mode page uses. One request, and the only reason this
-    // screen makes it: without it a musician has a tick on one side of the app
-    // and none on the other.
-    LaunchedEffect(resolvedChannelId) {
-        if (localEdition) return@LaunchedEffect
-        val id = resolvedChannelId ?: return@LaunchedEffect
-        channelHeader = viewModel?.getChannelHeader(id)
-    }
-
-    // Local album names, grouped from the files themselves.
-    val albums = remember(artistSongs, hasLocalSongs) {
-        if (hasLocalSongs) artistSongs.groupBy { it.album }.keys.toList() else emptyList()
-    }
+    val albums = remember(artistSongs) { artistSongs.groupBy { it.album }.keys.toList() }
 
     // The list as the user has arranged it. Everything on the All songs page
     // reads this rather than artistSongs: the rows, the counts, the pagination
@@ -502,59 +319,18 @@ fun ArtistScreen(
     val displayedSongs = remember(arrangedSongs, visibleSongCount) {
         arrangedSongs.take(visibleSongCount)
     }
-    // A filter is applied to what has already been fetched, so paging further
-    // into YouTube while one is active would answer a narrowed list with
-    // unnarrowed rows. The remote budget is offered on the whole list only.
-    val hasMoreSongs = arrangedSongs.size > visibleSongCount ||
-            (!isFiltering && !hasLocalSongs && viewModel != null && canLoadMoreRemote)
+    val hasMoreSongs = arrangedSongs.size > visibleSongCount
 
-    // The shelf's own top songs, in shelf order. Only songs that are also in
-    // artistSongs: a tap plays artistSongs from the tapped song, and a start
-    // song absent from the list it is played from clamps to index 0 and plays
-    // a different track. Distinct because the rows are keyed by id.
-    val popularSongs = remember(artistPage, artistSongs) {
-        val inList = artistSongs.mapTo(HashSet()) { it.id }
-        (artistPage?.topSongs.orEmpty().filter { it.id in inList }
-            .takeIf { it.isNotEmpty() } ?: artistSongs)
-            .distinctBy { it.id }
-            .take(POPULAR_SONG_COUNT)
-    }
-    val canSeeAllSongs = artistSongs.size > popularSongs.size ||
-            (!hasLocalSongs && viewModel != null)
+    val popularSongs = remember(artistSongs) { artistSongs.distinctBy { it.id }.take(POPULAR_SONG_COUNT) }
+    val canSeeAllSongs = artistSongs.size > popularSongs.size
 
-    val artistBio = (if (localEdition) localInfo?.bio else artistPage?.bio?.takeUnless { hasLocalSongs })
-        ?.takeIf { it.isNotBlank() }
-    val displayName = artistPage?.name?.takeIf { it.isNotBlank() && !isUnknownArtist(it) }
-        ?: artistName.takeIf { !isUnknownArtist(it) }
+    val artistBio = localInfo?.bio?.takeIf { it.isNotBlank() }
+    val displayName = artistName.takeIf { !isUnknownArtist(it) }
         ?: stringResource(R.string.unknown_artist)
 
-    // Under the name: how many people listen, as the reference has it, and
-    // the follower count the channel page shows, so both faces of the artist
-    // quote the same number. A local artist is a tag on some files and has
-    // neither, so it gets the one fact it does have.
     val songCountLabel = pluralStringResource(R.plurals.n_songs, artistSongs.size, artistSongs.size)
-    val heroMetadata = if (hasLocalSongs) {
-        listOf(songCountLabel)
-    } else {
-        creatorMetadata(artistPage?.monthlyAudience, channelHeader?.subscriberCountText)
-            .ifEmpty { if (artistSongs.isNotEmpty()) listOf(songCountLabel) else emptyList() }
-    }
-
-    // The hero's picture, best first: the immersive photo the artist page
-    // carries; the channel avatar, which is a photo of the same person; the
-    // cover of something they made, which is every local-library artist.
-    val heroFallback = remember(channelHeader, artistSongs, localInfo?.photoUrl) {
-        val avatar = channelHeader?.avatarUrl?.takeIf { it.isNotBlank() }
-        if (localEdition) {
-            localInfo?.photoUrl to null
-        } else if (avatar != null) {
-            avatar to googleImageAtSize(avatar, HERO_FALLBACK_PX)
-        } else {
-            artistSongs.firstNotNullOfOrNull { song ->
-                val low = song.thumbnailUrl ?: song.albumArtUri?.toString()
-                low?.let { it to song.highResThumbnailUrl }
-            } ?: (null to null)
-        }
+    val localArt = remember(artistSongs) {
+        artistSongs.firstNotNullOfOrNull { it.albumArtUri }
     }
 
     val playAll: () -> Unit = {
@@ -563,52 +339,12 @@ fun ArtistScreen(
     val shuffleAll: () -> Unit = {
         if (artistSongs.isNotEmpty()) onShuffleQueue(artistSongs)
     }
-    val radioSeed = artistSongs.firstOrNull { it.source == SongSource.YOUTUBE }
-    val startRadio: (() -> Unit)? = if (!localEdition && radioSeed != null && viewModel != null) {
-        {
-            scope.launch {
-                val radio = viewModel.getRadioSongs(radioSeed.id)
-                if (radio.isNotEmpty()) {
-                    onPlayQueue(listOf(radioSeed) + radio, radioSeed)
-                }
-            }
-        }
-    } else null
-
     val showMoreSongs: () -> Unit = {
         if (arrangedSongs.size > visibleSongCount) {
-            // Show more from the list already fetched
+            // Reveal the next batch from the device list.
             visibleSongCount += 20
-        } else if (!localEdition && viewModel != null && !hasLocalSongs && !isLoadingMore) {
-            // Load more from YouTube
-            scope.launch {
-                isLoadingMore = true
-                val moreSongs = viewModel.loadMoreResults(artistName)
-                if (moreSongs.isNotEmpty()) {
-                    loadedSongs = (loadedSongs + moreSongs).distinctBy { it.id }
-                    visibleSongCount += 20
-                } else {
-                    canLoadMoreRemote = false
-                }
-                isLoadingMore = false
-            }
         }
     }
-
-    // Following is Koda's own: a note on this device that the user likes
-    // this artist, read by the recommendations and listed in the Library.
-    // Nothing is sent to YouTube, so it needs no account. An artist that is
-    // only an unknown tag on some files has nothing to follow.
-    val tasteStore = remember(context) { com.ivor.ivormusic.data.TasteProfileStore(context) }
-    val tasteProfile by tasteStore.profile.collectAsState()
-    val canFollow = !isUnknownArtist(artistPage?.name ?: artistName)
-    val followArtist = com.ivor.ivormusic.data.TasteArtist(
-        id = (resolvedChannelId ?: artistId).orEmpty()
-            .takeIf { !localEdition && it.startsWith("UC") }.orEmpty(),
-        name = displayName,
-        thumbnailUrl = heroFallback.second ?: heroFallback.first
-    )
-    val isFollowing = tasteProfile.artists.any { it.sameArtistAs(followArtist) }
 
     val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
@@ -623,10 +359,7 @@ fun ArtistScreen(
                     .fillMaxSize()
                     .background(backgroundColor)
             ) {
-                // Keyed on the artist: "Fans also like" swaps the artist in
-                // place, and the next page should open at its hero rather than
-                // at the previous page's scroll offset.
-                val listState = remember(artistName, artistId) { LazyListState() }
+                val listState = remember(artistName) { LazyListState() }
                 var heroHeightPx by remember { mutableIntStateOf(0) }
                 // The top bar takes a surface and the name once the hero is
                 // mostly gone, the point where the photo stops saying whose
@@ -639,17 +372,7 @@ fun ArtistScreen(
                     }
                 }
 
-                if (isLoading) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        LoadingIndicator(
-                            modifier = Modifier.size(48.dp),
-                            color = primaryColor
-                        )
-                    }
-                } else androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                BoxWithConstraints(Modifier.fillMaxSize()) {
                     // A wide pane (the Library's detail side on a tablet) sets
                     // Popular and About side by side: full-width rows across
                     // 1000dp put a title a screen away from its options, and
@@ -667,20 +390,9 @@ fun ArtistScreen(
                         item(key = "hero") {
                             ArtistHero(
                                 name = displayName,
-                                isVerified = channelHeader?.isVerified == true,
-                                metadata = heroMetadata,
-                                bannerUrl = artistPage?.bannerUrl,
-                                fallbackUrl = heroFallback.first,
-                                fallbackHighResUrl = heroFallback.second,
-                                isFollowing = isFollowing,
-                                onFollowToggle = if (canFollow) {
-                                    {
-                                        if (isFollowing) tasteStore.unfollow(followArtist)
-                                        else tasteStore.follow(followArtist)
-                                    }
-                                } else {
-                                    null
-                                },
+                                metadata = songCountLabel,
+                                photoUrl = localInfo?.photoUrl,
+                                fallbackArt = localArt,
                                 // Read in the layer, not in composition, so a
                                 // scroll redraws the photo without recomposing.
                                 scrollOffsetPx = {
@@ -695,9 +407,7 @@ fun ArtistScreen(
                         // ========== ACTIONS ==========
                         // On the sheet rather than over the photo, so the photo
                         // carries only the name - the reference's whole point.
-                        val channelId = resolvedChannelId.takeUnless { localEdition }
-                        val showChannelLink = onOpenChannel != null && channelId != null
-                        if (artistSongs.isNotEmpty() || showChannelLink) {
+                        if (artistSongs.isNotEmpty()) {
                             item(key = "actions") {
                                 Row(
                                     modifier = Modifier
@@ -707,36 +417,10 @@ fun ArtistScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    if (artistSongs.isNotEmpty()) {
-                                        PlaySplitButton(
-                                            onPlay = playAll,
-                                            onShuffle = shuffleAll,
-                                            onStartRadio = startRadio
-                                        )
-                                    }
-                                    Spacer(Modifier.weight(1f))
-                                    // Only offered once a real channel id has
-                                    // resolved. A local-library artist is a tag
-                                    // on a file and has no channel to open.
-                                    if (onOpenChannel != null && channelId != null) {
-                                        FilledIconButton(
-                                            onClick = { onOpenChannel(channelId) },
-                                            modifier = Modifier.size(48.dp),
-                                            shape = CircleShape,
-                                            colors = IconButtonDefaults.filledIconButtonColors(
-                                                containerColor = MaterialTheme.colorScheme
-                                                    .surfaceContainerHighest,
-                                                contentColor = MaterialTheme.colorScheme
-                                                    .onSurfaceVariant
-                                            )
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.SmartDisplay,
-                                                contentDescription = stringResource(R.string.ar_open_youtube_channel),
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
-                                    }
+                                    PlaySplitButton(
+                                        onPlay = playAll,
+                                        onShuffle = shuffleAll
+                                    )
                                 }
                             }
                         }
@@ -753,9 +437,7 @@ fun ArtistScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(0.58f)) {
                                         ArtistSectionHeader(
-                                            title = stringResource(
-                                                if (hasLocalSongs) R.string.cat_songs else R.string.ar_section_popular
-                                            ),
+                                            title = stringResource(R.string.cat_songs),
                                             actionLabel = if (canSeeAllSongs) {
                                                 stringResource(R.string.action_see_all)
                                             } else null,
@@ -789,9 +471,7 @@ fun ArtistScreen(
                         } else if (popularSongs.isNotEmpty()) {
                             item(key = "popular_header") {
                                 ArtistSectionHeader(
-                                    title = stringResource(
-                                        if (hasLocalSongs) R.string.cat_songs else R.string.ar_section_popular
-                                    ),
+                                    title = stringResource(R.string.cat_songs),
                                     actionLabel = if (canSeeAllSongs) {
                                         stringResource(R.string.action_see_all)
                                     } else null,
@@ -807,43 +487,10 @@ fun ArtistScreen(
                             }
                         }
 
-                        // ========== ON THIS DEVICE ==========
-                        // The user's own files by this artist, on the streamed
-                        // page. A tap plays the files, not the stream list: the
-                        // start song has to be in the list it plays from.
-                        if (!hasLocalSongs && deviceSongs.isNotEmpty()) {
-                            val canExpand = deviceSongs.size > POPULAR_SONG_COUNT
-                            item(key = "device_header") {
-                                ArtistSectionHeader(
-                                    title = stringResource(R.string.ar_section_on_device),
-                                    actionLabel = if (canExpand) {
-                                        stringResource(
-                                            if (showAllDeviceSongs) R.string.action_show_less
-                                            else R.string.action_see_all
-                                        )
-                                    } else null,
-                                    onAction = { showAllDeviceSongs = !showAllDeviceSongs }
-                                )
-                            }
-                            val shownDeviceSongs = if (showAllDeviceSongs) {
-                                deviceSongs
-                            } else {
-                                deviceSongs.take(POPULAR_SONG_COUNT)
-                            }
-                            items(shownDeviceSongs, key = { "device_${it.id}" }) { song ->
-                                PopularSongRow(
-                                    song = song,
-                                    onClick = { onPlayQueue(deviceSongs, song) },
-                                    onMore = onSongLongPress?.let { press -> { press(song) } }
-                                )
-                            }
-                        }
-
                         // ========== ALBUMS (device) ==========
                         // Device albums are grouped from the files themselves.
-                        // Streams arrive pre-split as Albums and Singles shelves.
                         val validLocalAlbums = albums.filter { !isUnknownAlbum(it) }
-                        if (hasLocalSongs && validLocalAlbums.isNotEmpty()) {
+                        if (validLocalAlbums.isNotEmpty()) {
                             item(key = "local_albums_header") {
                                 ArtistSectionHeader(title = stringResource(R.string.section_albums))
                             }
@@ -861,10 +508,7 @@ fun ArtistScreen(
                                             subtitle = pluralStringResource(
                                                 R.plurals.n_songs, albumSongs.size, albumSongs.size
                                             ),
-                                            thumbnailUrl = albumSongs.firstOrNull()?.let {
-                                                it.highResThumbnailUrl ?: it.thumbnailUrl
-                                                    ?: it.albumArtUri?.toString()
-                                            },
+                                            thumbnailUrl = albumSongs.firstNotNullOfOrNull { it.albumArtUri?.toString() },
                                             onClick = {
                                                 onAlbumClick?.invoke(albumName, albumSongs)
                                                     ?: onPlayQueue(albumSongs, null)
@@ -874,94 +518,6 @@ fun ArtistScreen(
                                 }
                             }
                         }
-
-                        // ========== STREAMED RELEASES ==========
-                        // The browse arrives with Albums complete and Singles
-                        // paged; each keeps its own row so EPs stop hiding
-                        // among LPs.
-                        val streamedAlbums = fetchedAlbums.filter { !isUnknownAlbum(it.name) }
-                        if (!hasLocalSongs && streamedAlbums.isNotEmpty()) {
-                            item(key = "albums_header") {
-                                ArtistSectionHeader(title = stringResource(R.string.section_albums))
-                            }
-                            item(key = "albums") {
-                                ArtistReleaseRow(releases = streamedAlbums, onOpenAlbum = onOpenAlbum)
-                            }
-                        }
-                        val streamedSingles = fetchedSingles.filter { !isUnknownAlbum(it.name) }
-                        if (!hasLocalSongs && streamedSingles.isNotEmpty()) {
-                            item(key = "singles_header") {
-                                ArtistSectionHeader(title = stringResource(R.string.ar_section_singles_eps))
-                            }
-                            item(key = "singles") {
-                                ArtistReleaseRow(releases = streamedSingles, onOpenAlbum = onOpenAlbum)
-                            }
-                        }
-
-                        // ========== FEATURED ON ==========
-                        // Playlists carrying this artist, drawn larger than the
-                        // releases as the reference's playlist tiles are, and
-                        // opened through the same playlist route search uses.
-                        val featuredPlaylists = artistPage?.featuredOn.orEmpty()
-                        if (!hasLocalSongs && featuredPlaylists.isNotEmpty() && onOpenPlaylist != null) {
-                            item(key = "featured_header") {
-                                ArtistSectionHeader(title = stringResource(R.string.ar_section_featured_on))
-                            }
-                            item(key = "featured") {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = ARTIST_GUTTER),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    items(featuredPlaylists, key = { it.id }) { entry ->
-                                        ArtworkCard(
-                                            title = entry.title,
-                                            subtitle = entry.subtitle?.takeIf { it.isNotBlank() }
-                                                ?: stringResource(R.string.label_playlist),
-                                            thumbnailUrl = entry.thumbnailUrl,
-                                            width = 176.dp,
-                                            artShape = RoundedCornerShape(28.dp),
-                                            placeholderIcon = Icons.AutoMirrored.Rounded.QueueMusic,
-                                            onClick = {
-                                                onOpenPlaylist(
-                                                    PlaylistDisplayItem(
-                                                        name = entry.title,
-                                                        url = "https://music.youtube.com/playlist?list=${entry.id}",
-                                                        uploaderName = entry.subtitle?.takeIf { it.isNotBlank() }
-                                                            ?: "YouTube Music",
-                                                        thumbnailUrl = entry.thumbnailUrl
-                                                    )
-                                                )
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // ========== FANS ALSO LIKE ==========
-                        // Other artists, opened in place: the Library keeps one
-                        // artist route, so back returns to the root like every
-                        // other route there.
-                        val similarArtists = artistPage?.similarArtists.orEmpty()
-                        if (!hasLocalSongs && similarArtists.isNotEmpty() && onOpenArtist != null) {
-                            item(key = "similar_header") {
-                                ArtistSectionHeader(title = stringResource(R.string.ar_section_similar))
-                            }
-                            item(key = "similar") {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = ARTIST_GUTTER - 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    items(similarArtists, key = { it.id }) { entry ->
-                                        SimilarArtistCard(
-                                            entry = entry,
-                                            onClick = { onOpenArtist(entry.name, entry.id) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
                         // ========== ABOUT ==========
                         // The immersive header's biography, collapsed: a
                         // thousand-plus character bio open by default would
@@ -1007,7 +563,7 @@ fun ArtistScreen(
                 // reachable while loading and after the photo has gone.
                 ArtistTopBar(
                     title = displayName,
-                    collapsed = !isLoading && barCollapsed,
+                    collapsed = barCollapsed,
                     onBack = onBack
                 )
             }
@@ -1057,7 +613,6 @@ fun ArtistScreen(
                         visibleSongCount = 20
                     },
                     hasMoreSongs = hasMoreSongs,
-                    isLoadingMore = isLoadingMore,
                     onShowMore = showMoreSongs,
                     // The arranged list, not the raw one: the queue has to be
                     // what is on screen, or playing the third row under an A-Z
@@ -1073,23 +628,10 @@ fun ArtistScreen(
         }
     }
 }
-
-/** Pixels asked for when the hero falls back to a square avatar. */
-private const val HERO_FALLBACK_PX = 1080
-
-/** Widest crop the hero asks for; beyond it Google only upscales. */
-private const val HERO_MAX_REQUEST_PX = 1920
-
 /**
  * The immersive top of the page: the artist's photo edge to edge under the
  * status bar, the name set large on it, and the content sheet's rounded edge
  * rising over its foot.
- *
- * **The photo is asked for at the hero's own shape.** The immersive banner is
- * served 2.4:1 with the portrait pillarboxed inside it, and its `-p` URLs are
- * crops Google makes from the full source at whatever size is requested
- * (verified September 2026). So the hero requests exactly its frame: sharper
- * than cropping the wide banner on the device, and it never shows the bars.
  *
  * **Text sits on a fade into the page's own background**, not on a black
  * scrim with white type: the name is `onBackground` on `background`, so it
@@ -1099,41 +641,18 @@ private const val HERO_MAX_REQUEST_PX = 1920
 @Composable
 private fun ArtistHero(
     name: String,
-    isVerified: Boolean,
-    metadata: List<String>,
-    bannerUrl: String?,
-    fallbackUrl: String?,
-    fallbackHighResUrl: String?,
-    isFollowing: Boolean,
-    /** Null where there is nothing to follow (an unknown-artist tag). */
-    onFollowToggle: (() -> Unit)?,
+    metadata: String,
+    photoUrl: String?,
+    fallbackArt: Any?,
     scrollOffsetPx: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     val background = MaterialTheme.colorScheme.background
     val windowHeight = com.ivor.ivormusic.ui.theme.windowDpSize().height
-    val density = LocalDensity.current
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val photoHeight = min(maxWidth * HERO_ASPECT, windowHeight * HERO_MAX_WINDOW_FRACTION)
             .coerceAtLeast(260.dp)
-        val frameWidth = maxWidth
-
-        val photo = remember(bannerUrl, fallbackUrl, fallbackHighResUrl, frameWidth, photoHeight) {
-            if (bannerUrl != null) {
-                val widthPx = with(density) { frameWidth.roundToPx() }.coerceAtLeast(1)
-                val heightPx = with(density) { photoHeight.roundToPx() }.coerceAtLeast(1)
-                val scale = minOf(1f, HERO_MAX_REQUEST_PX.toFloat() / widthPx)
-                val w = (widthPx * scale).toInt().coerceAtLeast(1)
-                val h = (heightPx * scale).toInt().coerceAtLeast(1)
-                // A quarter-size crop first, so something is on screen at
-                // once; the full crop fades in over it.
-                googleImageCropped(bannerUrl, w / 4, h / 4) to googleImageCropped(bannerUrl, w, h)
-            } else {
-                fallbackUrl to fallbackHighResUrl
-            }
-        }
-
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1147,11 +666,9 @@ private fun ArtistHero(
                     .matchParentSize()
                     .graphicsLayer { translationY = scrollOffsetPx() * 0.5f }
             ) {
-                val low = photo.first ?: photo.second
-                if (low != null) {
+                if (fallbackArt != null) {
                     VideoThumbnail(
-                        thumbnailUrl = low,
-                        highResThumbnailUrl = photo.second?.takeIf { it != low },
+                        model = fallbackArt,
                         contentDescription = null,
                         modifier = Modifier.fillMaxSize(),
                         showProgress = false,
@@ -1159,6 +676,15 @@ private fun ArtistHero(
                     )
                 } else {
                     HeroPlaceholder()
+                }
+                if (photoUrl != null) {
+                    VideoThumbnail(
+                        model = photoUrl,
+                        contentDescription = null,
+                        modifier = Modifier.matchParentSize(),
+                        showProgress = false,
+                        placeholderColor = Color.Transparent
+                    )
                 }
             }
 
@@ -1221,34 +747,15 @@ private fun ArtistHero(
                         stepSize = 2.sp
                     )
                 )
-                if (isVerified || metadata.isNotEmpty()) {
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isVerified) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = stringResource(R.string.cd_verified),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        if (metadata.isNotEmpty()) {
-                            Text(
-                                text = metadata.joinToString("  •  "),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-                if (onFollowToggle != null) {
-                    Spacer(Modifier.height(14.dp))
-                    ArtistFollowButton(following = isFollowing, onClick = onFollowToggle)
-                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = metadata,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             // The content sheet's rounded edge, rising over the photo's foot.
@@ -1265,46 +772,6 @@ private fun ArtistHero(
         }
     }
 }
-
-/**
- * Follow, as a toggle that carries its state in its fill and squares off as it
- * takes: "Following" reads as something done, not as a second thing to press.
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun ArtistFollowButton(following: Boolean, onClick: () -> Unit) {
-    val haptics = com.ivor.ivormusic.util.rememberKodaHaptics()
-    ToggleButton(
-        checked = following,
-        onCheckedChange = {
-            haptics.performHapticFeedback(
-                if (following) {
-                    androidx.compose.ui.hapticfeedback.HapticFeedbackType.ToggleOff
-                } else {
-                    androidx.compose.ui.hapticfeedback.HapticFeedbackType.ToggleOn
-                }
-            )
-            onClick()
-        },
-        modifier = Modifier.heightIn(min = 44.dp),
-        colors = ToggleButtonDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            contentColor = MaterialTheme.colorScheme.onSurface
-        )
-    ) {
-        Icon(
-            imageVector = if (following) Icons.Rounded.Check else Icons.Rounded.Add,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = stringResource(if (following) R.string.artist_following else R.string.artist_follow),
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
 /**
  * The hero for an artist with no picture anywhere: the theme's containers
  * with a person cut in an Expressive shape, so the page still has a top.
@@ -1552,10 +1019,7 @@ private fun pressScale(interaction: MutableInteractionSource): Float {
 }
 
 /**
- * An artwork-first card: the cover is the card, the words sit under it. Used
- * for releases and playlists alike, so every shelf on the page shares a
- * rhythm. The cover is asked for at the size it is drawn and layered over the
- * original, per `googleImageAtSize`.
+ * The artwork sits above the album name and track count.
  */
 @Composable
 private fun ArtworkCard(
@@ -1569,7 +1033,6 @@ private fun ArtworkCard(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val scale = pressScale(interaction)
-    val targetPx = with(LocalDensity.current) { width.roundToPx() }
     // No clip on the card: the cover rounds itself, and a rounded clip here
     // sits on the text too - the words run 2dp from the card's edge, so the
     // bottom corners shaved the first and last letters and the descenders off
@@ -1599,9 +1062,7 @@ private fun ArtworkCard(
         ) {
             if (thumbnailUrl != null) {
                 VideoThumbnail(
-                    thumbnailUrl = thumbnailUrl,
-                    highResThumbnailUrl = googleImageAtSize(thumbnailUrl, targetPx)
-                        ?.takeIf { it != thumbnailUrl },
+                    model = thumbnailUrl,
                     contentDescription = title,
                     modifier = Modifier.fillMaxSize(),
                     showProgress = false,
@@ -1640,15 +1101,13 @@ private fun ArtworkCard(
 }
 
 /**
- * M3 Expressive split button: primary Play action + a spinning menu half
- * with related play actions (shuffle, radio).
+ * M3 Expressive split button with Play and a Shuffle menu.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun PlaySplitButton(
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
-    onStartRadio: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -1702,53 +1161,11 @@ internal fun PlaySplitButton(
                             onShuffle()
                         }
                     )
-                    if (onStartRadio != null) {
-                        androidx.compose.material3.DropdownMenuItem(
-                            text = { Text(stringResource(R.string.ar_start_radio)) },
-                            leadingIcon = { Icon(Icons.Rounded.Radio, null) },
-                            onClick = {
-                                menuOpen = false
-                                onStartRadio()
-                            }
-                        )
-                    }
                 }
             }
         }
     )
 }
-
-/**
- * One streamed release shelf (Albums or Singles & EPs). Type and year when the
- * card carried them, the uploader when it did not, never an empty subtitle.
- */
-@Composable
-private fun ArtistReleaseRow(
-    releases: List<PlaylistDisplayItem>,
-    onOpenAlbum: ((PlaylistDisplayItem) -> Unit)?,
-) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = ARTIST_GUTTER),
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        items(releases, key = { it.id }) { release ->
-            ArtworkCard(
-                title = release.name,
-                subtitle = releaseCaption(release.releaseType, release.releaseYear).ifBlank {
-                    release.uploaderName.takeIf { it.isNotBlank() }
-                        ?: stringResource(R.string.label_album)
-                },
-                thumbnailUrl = release.thumbnailUrl,
-                onClick = {
-                    // Fetched releases carry a browse id in their URL; the
-                    // album detail screen fetches the tracks itself.
-                    onOpenAlbum?.invoke(release)
-                }
-            )
-        }
-    }
-}
-
 /**
  * The artist biography: collapsed to four lines, the whole card toggling it,
  * so a thousand-character bio does not bury the sections below it.
@@ -1807,66 +1224,6 @@ private fun ArtistBioCard(
 }
 
 /**
- * One "Fans also like" entry: circular photo, name, monthly audience.
- */
-@Composable
-private fun SimilarArtistCard(
-    entry: SimilarArtist,
-    onClick: () -> Unit,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val scale = pressScale(interaction)
-    Column(
-        modifier = Modifier
-            .width(128.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(24.dp))
-            .clickable(
-                interactionSource = interaction,
-                indication = ripple(),
-                onClick = onClick
-            )
-            .padding(8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        AvatarImage(
-            url = entry.thumbnailUrl,
-            contentDescription = entry.name,
-            modifier = Modifier
-                .size(112.dp)
-                .clip(CircleShape),
-            showProgress = false
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Text(
-            entry.name,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
-
-        entry.audienceText?.takeIf { it.isNotBlank() }?.let { audience ->
-            Text(
-                audience,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-        }
-    }
-}
-
-/**
  * The whole discography with its tools: sort, filter, count and paging.
  * A child page over the overview, so the overview can stay the curated top
  * of the artist while nothing the list could do before is lost.
@@ -1883,7 +1240,6 @@ private fun ArtistAllSongsPage(
     query: String,
     onQueryChange: (String) -> Unit,
     hasMoreSongs: Boolean,
-    isLoadingMore: Boolean,
     onShowMore: () -> Unit,
     onSongClick: (Song) -> Unit,
     onSongLongPress: ((Song) -> Unit)?,
@@ -2006,7 +1362,7 @@ private fun ArtistAllSongsPage(
                             .fillMaxWidth()
                             .padding(horizontal = ARTIST_GUTTER)
                             .clip(SegmentedFooterShape)
-                            .clickable(enabled = !isLoadingMore, onClick = onShowMore),
+                            .clickable(onClick = onShowMore),
                         shape = SegmentedFooterShape,
                         color = cardColor,
                         tonalElevation = 1.dp
@@ -2018,19 +1374,12 @@ private fun ArtistAllSongsPage(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (isLoadingMore) {
-                                LoadingIndicator(
-                                    modifier = Modifier.size(24.dp),
-                                    color = primaryColor
-                                )
-                            } else {
-                                Text(
-                                    stringResource(R.string.action_show_more),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = primaryColor
-                                )
-                            }
+                            Text(
+                                stringResource(R.string.action_show_more),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = primaryColor
+                            )
                         }
                     }
                 }
@@ -2109,7 +1458,7 @@ private fun ArtistSongCard(
                         .clip(RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (song.albumArtUri != null || song.thumbnailUrl != null) {
+                    if (song.albumArtUri != null) {
                         SongArtwork(
                             song = song,
                             contentDescription = null,

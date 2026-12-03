@@ -16,14 +16,6 @@ import androidx.compose.ui.unit.dp
 internal val PLAYLIST_GUTTER = 24.dp
 
 /**
- * Pixels asked for the hero cover. A playlist thumbnail arrives from a feed at
- * around 120px, which is a blurred smear across a full-width banner; Google
- * serves a real crop at whatever size the `=w-h` directive asks for, and past
- * this it only upscales.
- */
-internal const val HERO_COVER_PX = 1080
-
-/**
  * How far the page's ground is carried from `primaryContainer` toward
  * `primary` - that is, how saturated the cover's color reads on the page.
  *

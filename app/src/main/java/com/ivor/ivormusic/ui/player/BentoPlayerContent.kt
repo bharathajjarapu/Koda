@@ -73,7 +73,6 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import com.ivor.ivormusic.data.isUnknownArtist
 import com.ivor.ivormusic.data.isUnknownTitle
-import com.ivor.ivormusic.data.PlaylistDisplayItem
 import com.ivor.ivormusic.ui.components.LikeBurstIcon
 import androidx.compose.foundation.layout.RowScope
 import com.ivor.ivormusic.data.MusicQueueItem
@@ -109,12 +108,8 @@ fun BentoPlayerSheetContent(
     viewModel: PlayerViewModel,
     ambientBackground: Boolean = true,
     onCollapse: () -> Unit,
-    onLoadMore: () -> Unit = {},
     onArtistClick: (String) -> Unit = {},
-    /** Hand this song to the video player; null where there is no video pipeline. */
-    onWatchAsVideo: (() -> Unit)? = null,
     onAlbumClick: (String) -> Unit = {},
-    onOpenAlbum: (com.ivor.ivormusic.data.PlaylistDisplayItem) -> Unit = {}
 ) {
     // Back is handled once by ExpandablePlayer, which previews the collapse
     // as a gesture instead of firing at the end of one. A BackHandler here
@@ -134,7 +129,6 @@ fun BentoPlayerSheetContent(
     val currentQueueItemId by viewModel.currentQueueItemId.collectAsState()
     val isFavorite by viewModel.isCurrentSongLiked.collectAsState()
     val lyricsResult by viewModel.lyricsResult.collectAsState()
-    val isLoadingMore by viewModel.isLoadingMore.collectAsState()
 
     var showQueue by rememberPlayerQueueOpen()
     var showLyrics by remember { mutableStateOf(false) }
@@ -173,8 +167,6 @@ fun BentoPlayerSheetContent(
                     onRemoveItem = { item -> viewModel.removeQueueItem(item.id) },
                     onMoveSong = { from, to -> viewModel.moveQueueItem(from, to) },
                     onUndoRemove = { viewModel.undoQueueRemoval() },
-                    onLoadMore = onLoadMore,
-                    isLoadingMore = isLoadingMore,
                     onCollapse = onCollapse,
                     onBackToPlayer = { showQueue = false },
                     onSaveQueue = { name, description, onSaved ->
@@ -437,9 +429,7 @@ fun BentoPlayerSheetContent(
                 viewModel = viewModel,
                 onDismiss = { showOptions = false },
                 onArtistClick = onArtistClick,
-                onWatchAsVideo = onWatchAsVideo,
                 onAlbumClick = onAlbumClick,
-                onOpenAlbum = onOpenAlbum
             )
         }
     }
@@ -673,15 +663,14 @@ internal fun rememberBentoArtCorner(isPlaying: Boolean): Float {
 
 /** The cover filling its tile, or a quiet note where there is none. */
 @Composable
-internal fun BentoArt(song: Song?, motionEligible: Boolean = true) {
-    val artSong = song?.takeIf { it.thumbnailUrl != null || it.albumArtUri != null }
+internal fun BentoArt(song: Song?) {
+    val artSong = song?.takeIf { it.albumArtUri != null }
     if (artSong != null) {
         PlayerArtwork(
             song = artSong,
             contentDescription = "Album Art",
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop,
-            motionEligible = motionEligible
         )
     } else {
         Box(
@@ -882,7 +871,7 @@ internal fun BentoUpNextTile(
 internal fun BentoSkinBlock(
     block: LayoutBlock,
     host: LayoutHost,
-    motionArtwork: Boolean,
+    primaryCover: Boolean,
     fallback: @Composable (LayoutInk) -> Unit,
 ) {
     val viewModel = host.viewModel
@@ -893,7 +882,7 @@ internal fun BentoSkinBlock(
         LayoutBlockKind.COVER -> {
             val isPlaying by viewModel.isPlaying.collectAsState()
             val artCorner = rememberBentoArtCorner(isPlaying)
-            val showLyrics = host.lyricsOpen && motionArtwork
+            val showLyrics = host.lyricsOpen && primaryCover
             val swipe = host.swipeToSkip
             Box(
                 modifier = Modifier
@@ -919,7 +908,7 @@ internal fun BentoSkinBlock(
                             background = tileColor
                         )
                     } else {
-                        BentoArt(song = song, motionEligible = motionArtwork)
+                        BentoArt(song = song)
                     }
                 }
             }

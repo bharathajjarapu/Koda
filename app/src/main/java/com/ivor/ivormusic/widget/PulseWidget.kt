@@ -174,7 +174,7 @@ private fun PulseCard(ui: PlayerWidgetUi, width: Dp, height: Dp) {
 @Composable
 private fun PulseTitle(snapshot: PlayerWidgetSnapshot, fontSize: TextUnit, maxLines: Int) {
     WidgetTitle(
-        snapshot.title ?: widgetString(R.string.app_name),
+        snapshot.title ?: widgetString(R.string.local_app_name),
         fontSize = fontSize,
         fontWeight = FontWeight.Medium,
         maxLines = maxLines,

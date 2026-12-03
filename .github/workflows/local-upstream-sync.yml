@@ -1,0 +1,169 @@
+name: Sync Koda Local from upstream beta
+
+on:
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: local-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/local-edition' && github.repository != 'ivorisnoob/Koda'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      outcome: ${{ steps.sync.outputs.outcome }}
+      base: ${{ steps.sync.outputs.base }}
+      upstream: ${{ steps.sync.outputs.upstream }}
+      candidate: ${{ steps.sync.outputs.candidate }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: local-edition
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Prepare sync
+        id: sync
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          status=0
+          bash scripts/local/sync-upstream.sh sync/upstream-beta "$RUNNER_TEMP/local-sync" || status=$?
+          [[ "$status" == 0 || "$status" == 2 ]]
+
+      - name: Bundle candidate
+        if: steps.sync.outputs.outcome == 'ready'
+        env:
+          BASE: ${{ steps.sync.outputs.base }}
+        run: git bundle create "$RUNNER_TEMP/local-sync/candidate.bundle" refs/heads/sync/upstream-beta "^$BASE"
+
+      - uses: actions/upload-artifact@v7
+        if: steps.sync.outputs.outcome != 'noop'
+        id: upload
+        with:
+          name: local-upstream-sync-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/local-sync/
+          if-no-files-found: error
+          retention-days: 14
+
+  compile:
+    needs: prepare
+    if: needs.prepare.outputs.outcome == 'ready'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact }}
+          path: ${{ runner.temp }}/local-sync
+
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: temurin
+
+      - name: Compile and test merge candidate
+        env:
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+        run: |
+          git fetch "$RUNNER_TEMP/local-sync/candidate.bundle" refs/heads/sync/upstream-beta
+          test "$(git rev-parse FETCH_HEAD)" = "$CANDIDATE"
+          git switch --detach "$CANDIDATE"
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ]]; then
+            sdkmanager 'platforms;android-37.0'
+          fi
+          ./gradlew compileReleaseKotlin testDebugUnitTest
+
+  publish:
+    needs: [prepare, compile]
+    if: >-
+      ${{ !cancelled() && needs.prepare.result == 'success' &&
+          (needs.prepare.outputs.outcome == 'blocked' || needs.prepare.outputs.outcome == 'ready') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact }}
+          path: ${{ runner.temp }}/local-sync
+
+      - name: Prepare GitHub report
+        run: |
+          out="$RUNNER_TEMP/local-sync"
+          head -c 45000 "$out/report.md" > "$out/github.md"
+          printf '\n\n[Full report and compile logs](%s/%s/actions/runs/%s)\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$out/github.md"
+
+      - uses: actions/checkout@v7
+        if: needs.compile.result == 'success'
+        with:
+          ref: ${{ needs.prepare.outputs.base }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Open or update sync PR
+        id: pr
+        if: needs.compile.result == 'success'
+        env:
+          BASE: ${{ needs.prepare.outputs.base }}
+          UPSTREAM: ${{ needs.prepare.outputs.upstream }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+        run: |
+          out="$RUNNER_TEMP/local-sync"
+          git fetch "$out/candidate.bundle" refs/heads/sync/upstream-beta
+          test "$(git rev-list --parents -n 1 FETCH_HEAD)" = "$CANDIDATE $BASE $UPSTREAM"
+          git diff --quiet "$BASE" "$CANDIDATE" -- .github/workflows
+          gh auth setup-git
+          git fetch --no-tags origin refs/heads/local-edition
+          test "$(git rev-parse FETCH_HEAD)" = "$BASE"
+          remote_ref=refs/heads/sync/upstream-beta
+          previous=$(git ls-remote --refs origin "$remote_ref")
+          git push --force-with-lease="$remote_ref:${previous%%$'\t'*}" origin "$CANDIDATE:$remote_ref"
+
+          printf '\nPassed `compileReleaseKotlin` and `testDebugUnitTest` at `%s`.\n' "$CANDIDATE" >> "$out/github.md"
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --base local-edition --head sync/upstream-beta \
+            --json number --jq '.[0].number // empty')
+          if [[ -n "$pr" ]]; then
+            gh pr edit "$pr" --repo "$GITHUB_REPOSITORY" --body-file "$out/github.md"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base local-edition --head sync/upstream-beta \
+              --title 'Merge upstream beta into Koda Local' --body-file "$out/github.md"
+          fi
+
+      - name: Open or update sync issue
+        if: ${{ !cancelled() && (needs.compile.result != 'success' || steps.pr.outcome == 'failure') }}
+        env:
+          OUTCOME: ${{ needs.prepare.outputs.outcome }}
+          COMPILE: ${{ needs.compile.result }}
+          PUBLISH: ${{ steps.pr.outcome }}
+        run: |
+          body="$RUNNER_TEMP/local-sync/github.md"
+          printf '\nSync: %s. Compile: %s. PR publication: %s.\n' "$OUTCOME" "$COMPILE" "$PUBLISH" >> "$body"
+          title='Koda Local upstream sync needs attention'
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --search "in:title \"$title\"" \
+            --json number,title --jq 'map(select(.title == "Koda Local upstream sync needs attention")) | .[0].number // empty')
+          if [[ -n "$issue" ]]; then
+            gh issue edit "$issue" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body"
+          fi

@@ -37,7 +37,6 @@ class PlaylistRepository(private val context: Context) {
     private val playlistDir = File(context.filesDir, "playlists")
     private val coversDir = File(context.filesDir, "playlist_covers")
     
-    // Process-wide, like LocalVideoPlaylistsRepository's: see the class KDoc.
     private val _userPlaylists: MutableStateFlow<List<UserPlaylist>>
         get() = shared!!
     val userPlaylists: StateFlow<List<UserPlaylist>> by lazy { _userPlaylists.asStateFlow() }
@@ -167,11 +166,14 @@ class PlaylistRepository(private val context: Context) {
     ) = writing {
         val playlist = _userPlaylists.value.find { it.id == playlistId } ?: return@writing
         if (fromIndex == toIndex) return@writing
-        if (fromIndex !in playlist.songs.indices || toIndex !in playlist.songs.indices) return@writing
+        // Older playlists may contain tracks that the device playlist UI skips.
+        val visibleIndices = playlist.songs.indices.filter { playlist.songs[it].source == SongSource.LOCAL }
+        val from = visibleIndices.getOrNull(fromIndex) ?: return@writing
+        val to = visibleIndices.getOrNull(toIndex) ?: return@writing
 
         val reorderedSongs = playlist.songs.toMutableList().apply {
-            val movedSong = removeAt(fromIndex)
-            add(toIndex, movedSong)
+            val movedSong = removeAt(from)
+            add(to, movedSong)
         }
 
         savePlaylist(playlist.copy(songs = reorderedSongs))

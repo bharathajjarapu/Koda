@@ -54,7 +54,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,48 +76,25 @@ import com.ivor.ivormusic.ui.components.floatAboveBottomOverlays
 import com.ivor.ivormusic.ui.components.SongArtwork
 import com.ivor.ivormusic.ui.home.HomeViewModel
 import com.ivor.ivormusic.util.rememberKodaHaptics
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * "Add songs" from the playlist page's app bar: pick from what is already to
- * hand, or search YouTube Music, and add the whole selection in one go.
- *
- * Before a search the list is what costs nothing to show - the play history
- * and the likes Home already holds. Typing replaces it with songs from the
- * same search the Search tab runs (and, for a device playlist, matches from
- * the device library above them). The selection outlives every search, sits
- * in a tray above the add button where a tap drops a song again, and nothing
- * is written until that button is pressed.
- *
- * It serves both kinds of playlist the user can add to: a device playlist
- * takes anything, an account playlist only what YouTube can hold, so device
- * files are left out of the lists for it. A screen rather than a sheet for the
- * reason the import flow is one: a growing multi-select list is what the
- * bottom-sheet ceiling clips.
+ * The selection survives searches so tracks from different results can be
+ * added in one batch.
  */
 @Composable
 fun PlaylistAddSongsScreen(
     targetPlaylist: PlaylistDisplayItem,
-    /** A device playlist, as opposed to one on the account. */
-    targetIsLocal: Boolean,
     viewModel: HomeViewModel,
     onBack: () -> Unit,
     /** The selection was written; count is how many songs landed. */
     onDone: (Int) -> Unit
 ) {
-    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
     val recentlyPlayed by viewModel.recentlyPlayed.collectAsState()
     val likedSongs by viewModel.likedSongs.collectAsState()
     val deviceSongs by viewModel.songs.collectAsState()
 
     var query by rememberSaveable { mutableStateOf("") }
-    // The query the results on screen belong to; blank while nothing is searched.
-    var searchedQuery by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
-    var loadingMore by remember { mutableStateOf(false) }
-    var endReached by remember { mutableStateOf(false) }
 
     var existingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val selected = remember { mutableStateListOf<Song>() }
@@ -133,70 +109,32 @@ fun PlaylistAddSongsScreen(
 
     // What the playlist already holds, so rows can say so.
     LaunchedEffect(targetPlaylist.id) {
-        existingIds = runCatching { viewModel.fetchPlaylistSongs(targetPlaylist.id) }
-            .getOrDefault(emptyList())
-            .mapTo(HashSet()) { it.id }
+        existingIds = viewModel.fetchPlaylistSongs(targetPlaylist.id).mapTo(HashSet()) { it.id }
     }
 
-    // Search as the query settles. The wait is what keeps a typed word from
-    // costing a request per letter.
-    LaunchedEffect(query) {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) {
-            searchedQuery = ""
-            results = emptyList()
-            searching = false
-            return@LaunchedEffect
-        }
-        if (!localEdition) {
-            searching = true
-            delay(SEARCH_SETTLE_MS)
-            results = viewModel.searchYouTube(trimmed).distinctBy { it.id }
-        }
-        searchedQuery = trimmed
-        endReached = false
-        searching = false
-        listState.scrollToItem(0)
-    }
-
-    // The next page once the end of the results is in view.
+    val searchedQuery = query.trim()
     LaunchedEffect(searchedQuery) {
-        if (localEdition || searchedQuery.isEmpty()) return@LaunchedEffect
-        snapshotFlow {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            info.totalItemsCount > 0 && last >= info.totalItemsCount - LOAD_MORE_WITHIN
-        }.collect { nearEnd ->
-            if (!nearEnd || loadingMore || endReached || searching) return@collect
-            loadingMore = true
-            val known = results.mapTo(HashSet()) { it.id }
-            val fresh = viewModel.loadMoreResults(searchedQuery).filter { known.add(it.id) }
-            if (fresh.isEmpty()) endReached = true else results = results + fresh
-            loadingMore = false
-        }
+        if (searchedQuery.isNotEmpty()) listState.scrollToItem(0)
     }
 
-    fun offered(song: Song) = if (localEdition) song.source == SongSource.LOCAL
-        else targetIsLocal || song.source == SongSource.YOUTUBE
-
-    val recents = remember(recentlyPlayed, targetIsLocal) { recentlyPlayed.filter(::offered) }
+    val deviceById = remember(deviceSongs) { deviceSongs.associateBy { it.id } }
+    val recents = remember(recentlyPlayed, deviceById) {
+        recentlyPlayed.mapNotNull { if (it.source == SongSource.LOCAL) deviceById[it.id] else null }
+    }
     // A liked song that was also just played is listed once, under recents.
-    val liked = remember(likedSongs, recents, targetIsLocal) {
+    val liked = remember(likedSongs, recents, deviceById) {
         val shown = recents.mapTo(HashSet()) { it.id }
-        likedSongs.asSequence().filter(::offered).filter { shown.add(it.id) }
+        likedSongs.asSequence().filter { it.source == SongSource.LOCAL }
+            .mapNotNull { deviceById[it.id] }.filter { shown.add(it.id) }
             .take(LIKED_SHOWN).toList()
     }
-    val deviceMatches = remember(deviceSongs, searchedQuery, targetIsLocal) {
-        if (!targetIsLocal || searchedQuery.isEmpty()) emptyList()
+    val deviceMatches = remember(deviceSongs, searchedQuery) {
+        if (searchedQuery.isEmpty()) emptyList()
         else deviceSongs.asSequence().filter {
             it.title.contains(searchedQuery, ignoreCase = true) ||
                 it.artist.contains(searchedQuery, ignoreCase = true) ||
-                (localEdition && it.album.contains(searchedQuery, ignoreCase = true))
-        }.take(if (localEdition) Int.MAX_VALUE else DEVICE_MATCHES_SHOWN).toList()
-    }
-    val onlineResults = remember(results, deviceMatches) {
-        val shown = deviceMatches.mapTo(HashSet()) { it.id }
-        results.filter { shown.add(it.id) }
+                it.album.contains(searchedQuery, ignoreCase = true)
+        }.toList()
     }
 
     fun toggle(song: Song) {
@@ -249,7 +187,7 @@ fun PlaylistAddSongsScreen(
                     value = query,
                     onValueChange = { query = it },
                     placeholder = {
-                        Text(stringResource(if (localEdition) R.string.search_placeholder_music else R.string.addsongs_search_hint))
+                        Text(stringResource(R.string.search_placeholder_music))
                     },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     trailingIcon = if (query.isNotEmpty()) {
@@ -336,19 +274,7 @@ fun PlaylistAddSongsScreen(
                     }
                 }
 
-                // ---- Waiting on the first page of a new query ----
-                searching && searchedQuery != query.trim() -> item(key = "searching") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        LoadingIndicator(modifier = Modifier.size(44.dp))
-                    }
-                }
-
-                deviceMatches.isEmpty() && onlineResults.isEmpty() -> item(key = "no_results") {
+                deviceMatches.isEmpty() -> item(key = "no_results") {
                     EmptyLibraryState(
                         icon = Icons.Rounded.SearchOff,
                         title = stringResource(R.string.addsongs_no_results, searchedQuery),
@@ -358,33 +284,11 @@ fun PlaylistAddSongsScreen(
 
                 // ---- Results ----
                 else -> {
-                    if (deviceMatches.isNotEmpty()) {
-                        item(key = "device_header") {
-                            AddSongsHeader(stringResource(R.string.addsongs_on_device))
-                        }
-                        items(deviceMatches, key = { "device_${it.id}" }) { song ->
-                            row(song, Modifier.animateItem())
-                        }
-                        if (onlineResults.isNotEmpty()) {
-                            item(key = "online_header") {
-                                AddSongsHeader(stringResource(R.string.addsongs_online))
-                            }
-                        }
+                    item(key = "device_header") {
+                        AddSongsHeader(stringResource(R.string.addsongs_on_device))
                     }
-                    items(onlineResults, key = { "result_${it.id}" }) { song ->
+                    items(deviceMatches, key = { "device_${it.id}" }) { song ->
                         row(song, Modifier.animateItem())
-                    }
-                    if (loadingMore) {
-                        item(key = "loading_more") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 16.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                LoadingIndicator(modifier = Modifier.size(32.dp))
-                            }
-                        }
                     }
                 }
             }
@@ -398,7 +302,7 @@ fun PlaylistAddSongsScreen(
                 adding = true
                 focusManager.clearFocus()
                 scope.launch {
-                    val added = viewModel.addSongsToPlaylist(targetPlaylist.id, selected.toList())
+                    val added = viewModel.addSongsToLocalPlaylist(targetPlaylist.id, selected.toList())
                     if (added == 0) {
                         // Nothing landed: stay, with the selection intact.
                         adding = false
@@ -418,10 +322,7 @@ fun PlaylistAddSongsScreen(
 /** The add bar's height and margins: what the list and the snackbar keep clear. */
 private val ADD_BAR_CLEARANCE = 96.dp
 
-private const val SEARCH_SETTLE_MS = 450L
-private const val LOAD_MORE_WITHIN = 4
 private const val LIKED_SHOWN = 40
-private const val DEVICE_MATCHES_SHOWN = 8
 
 @Composable
 private fun AddSongsHeader(text: String) {

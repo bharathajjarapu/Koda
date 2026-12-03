@@ -51,7 +51,6 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
@@ -179,7 +178,6 @@ private enum class CompanionPane { UP_NEXT, LYRICS }
 @Composable
 internal fun PlayerCompanionPanel(
     viewModel: PlayerViewModel,
-    onLoadMore: () -> Unit,
     ambientBackground: Boolean,
     modifier: Modifier = Modifier,
     /** Insets the panel must keep clear of; the full safe area by default. */
@@ -194,7 +192,7 @@ internal fun PlayerCompanionPanel(
 
     Box(modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerLow)) {
         ChromaticMistBackground(
-            albumArtUrl = currentSong?.let { it.thumbnailUrl ?: it.albumArtUri?.toString() },
+            albumArtUrl = currentSong?.albumArtUri?.toString(),
             enabled = ambientBackground,
             fallbackColor = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier.fillMaxSize()
@@ -274,7 +272,6 @@ internal fun PlayerCompanionPanel(
                     when (shown) {
                         CompanionPane.UP_NEXT -> PlayerQueuePane(
                             viewModel = viewModel,
-                            onLoadMore = onLoadMore,
                             modifier = Modifier.fillMaxSize()
                         )
                         CompanionPane.LYRICS -> SyncedLyricsView(
@@ -305,12 +302,10 @@ internal fun PlayerCompanionPanel(
 @Composable
 internal fun PlayerQueuePane(
     viewModel: PlayerViewModel,
-    onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val queue by viewModel.currentQueue.collectAsState()
     val currentQueueItemId by viewModel.currentQueueItemId.collectAsState()
-    val isLoadingMore by viewModel.isLoadingMore.collectAsState()
     val currentIndex = remember(queue, currentQueueItemId) {
         queue.indexOfFirst { it.id == currentQueueItemId }
     }
@@ -398,22 +393,6 @@ internal fun PlayerQueuePane(
                             },
                             modifier = Modifier.queueDragLongPress(reorder, key)
                         )
-                    }
-                }
-                if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) item(key = "queue_pane_more") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        FilledTonalButton(onClick = onLoadMore, enabled = !isLoadingMore) {
-                            if (isLoadingMore) {
-                                LoadingIndicator(modifier = Modifier.size(20.dp))
-                            } else {
-                                Text(stringResource(R.string.player_more_songs))
-                            }
-                        }
                     }
                 }
             }
@@ -544,11 +523,8 @@ internal fun LandscapeNowPlaying(
     viewModel: PlayerViewModel,
     ambientBackground: Boolean,
     onCollapse: () -> Unit,
-    onLoadMore: () -> Unit,
     onArtistClick: (String) -> Unit,
-    onWatchAsVideo: (() -> Unit)?,
     onAlbumClick: (String) -> Unit,
-    onOpenAlbum: (com.ivor.ivormusic.data.PlaylistDisplayItem) -> Unit,
 ) {
     val currentSong by viewModel.currentSong.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
@@ -575,7 +551,7 @@ internal fun LandscapeNowPlaying(
             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
     ) {
         ChromaticMistBackground(
-            albumArtUrl = currentSong?.let { it.thumbnailUrl ?: it.albumArtUri?.toString() },
+            albumArtUrl = currentSong?.albumArtUri?.toString(),
             enabled = ambientBackground,
             fallbackColor = MaterialTheme.colorScheme.surfaceContainerLowest,
             modifier = Modifier.fillMaxSize()
@@ -645,7 +621,6 @@ internal fun LandscapeNowPlaying(
                             )
                             LandscapePane.QUEUE -> PlayerQueuePane(
                                 viewModel = viewModel,
-                                onLoadMore = onLoadMore,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -798,7 +773,6 @@ internal fun LandscapeNowPlaying(
                 if (withCompanion) {
                     PlayerCompanionPanel(
                         viewModel = viewModel,
-                        onLoadMore = onLoadMore,
                         ambientBackground = false,
                         // The parent already keeps clear of the safe area.
                         insets = WindowInsets(0),
@@ -819,9 +793,7 @@ internal fun LandscapeNowPlaying(
                 viewModel = viewModel,
                 onDismiss = { showOptions = false },
                 onArtistClick = onArtistClick,
-                onWatchAsVideo = onWatchAsVideo,
                 onAlbumClick = onAlbumClick,
-                onOpenAlbum = onOpenAlbum
             )
         }
     }

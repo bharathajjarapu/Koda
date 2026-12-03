@@ -14,24 +14,24 @@ enum class SongSource {
 }
 
 /**
- * A unified Song model that supports both local and YouTube Music sources.
+ * A device track, with legacy fields retained for persisted songs.
  */
 @Serializable
 data class Song(
-    val id: String, // Changed from Long to String for YouTube video IDs
+    val id: String,
     val title: String,
     val artist: String,
     val album: String,
     val duration: Long, // Duration in milliseconds
     @Serializable(with = UriAsStringSerializer::class)
-    val uri: Uri? = null, // Local content URI (null for YouTube songs until resolved)
+    val uri: Uri? = null, // Local content URI
     @Serializable(with = UriAsStringSerializer::class)
     val albumArtUri: Uri? = null, // Album art URI
     val thumbnailUrl: String? = null, // YouTube thumbnail URL
     val source: SongSource = SongSource.LOCAL,
     val filePath: String? = null, // Local file path for folder filtering and embedded lyrics
     @Serializable(with = UriAsStringSerializer::class)
-    val lyricsUri: Uri? = null, // Downloaded LRC companion in shared storage
+    val lyricsUri: Uri? = null, // Local lyrics companion
     // When this song entered the user's library, epoch millis. Each source
     // stamps its own notion of "added": MediaStore DATE_ADDED for device
     // files, download completion time for downloads, like time for likes.
@@ -46,8 +46,7 @@ data class Song(
     val albumId: String? = null,
     val releaseYear: Int? = null,
     val releaseType: MusicReleaseType? = null,
-    // A plain YouTube upload played as a song (music search's Videos tab).
-    // Its "artist" is a channel name, so it is never scrobbled to Last.fm.
+    // Legacy fields from saved tracks.
     val isUpload: Boolean = false,
     // Each linked artist on a streamed song, in credit order. [artist] is
     // their names joined for display; this keeps who each one is, so a tap
@@ -57,31 +56,6 @@ data class Song(
     val albumArtist: String = "",
     val genre: String = "",
 ) {
-    val highResThumbnailUrl: String?
-        get() = thumbnailUrl?.let { url ->
-            when {
-                url.contains("googleusercontent.com") -> {
-                    // Size directives (w120-h120, s120) only live after the '='
-                    // separator; the opaque image token before it can itself
-                    // contain "s<digits>" runs, so an unanchored replace over
-                    // the whole URL corrupts it into a permanent 404.
-                    val sep = url.lastIndexOf('=')
-                    if (sep >= 0) {
-                        url.substring(0, sep) + url.substring(sep)
-                            .replace(Regex("w\\d+-h\\d+"), "w1080-h1080")
-                            .replace(Regex("s\\d+"), "s1080")
-                    } else url
-                }
-                url.contains("ytimg.com") || url.contains("youtube.com") -> {
-                    // Replace low res filenames with max res
-                    url.replace("mqdefault", "maxresdefault")
-                       .replace("hqdefault", "maxresdefault")
-                       .replace("sddefault", "maxresdefault")
-                }
-                else -> url
-            }
-        }
-
     companion object {
         /**
          * Creates a Song from local MediaStore data.
@@ -113,25 +87,6 @@ data class Song(
             discNumber = discNumber
         )
 
-        /**
-         * Creates a Song from YouTube Music data.
-         */
-        fun fromYouTube(
-            videoId: String,
-            title: String,
-            artist: String,
-            album: String,
-            duration: Long,
-            thumbnailUrl: String?
-        ): Song = Song(
-            id = videoId,
-            title = title,
-            artist = artist,
-            album = album,
-            duration = duration,
-            thumbnailUrl = thumbnailUrl,
-            source = SongSource.YOUTUBE
-        )
     }
 }
 
@@ -192,7 +147,22 @@ fun isUnknownTitle(title: String?): Boolean = isUnknownValue(title, UNKNOWN_TITL
  * [UNKNOWN_ARTIST]. Null, blank and "<unknown>" all become the sentinel.
  */
 fun normalizeLocalArtist(raw: String?): String =
-    raw?.trim().takeUnless { isUnknownArtist(it) } ?: UNKNOWN_ARTIST
+    localArtistCredits(raw).takeIf { it.isNotEmpty() }?.joinToString(", ") { it.name }
+        ?: raw?.trim().takeUnless { isUnknownArtist(it) } ?: UNKNOWN_ARTIST
+
+/**
+ * A tag naming several artists ("A;B", or ID3v2.4's NUL-separated values) as
+ * one credit each, so every artist gets a page of their own. Empty for one
+ * artist. Only these separators: "&" and "," are inside real names.
+ */
+fun localArtistCredits(raw: String?): List<ArtistCredit> =
+    raw.orEmpty().split(';', '\u0000')
+        .map { it.trim() }
+        .filterNot { isUnknownArtist(it) }
+        .distinctBy { it.lowercase(Locale.ROOT) }
+        .takeIf { it.size >= 2 }
+        ?.map { ArtistCredit(name = it, id = "") }
+        .orEmpty()
 
 /**
  * Normalise a raw MediaStore / manual-scan album to either a name or
@@ -223,11 +193,15 @@ fun List<Song>.groupSongsByAlbum(): List<Pair<String, List<Song>>> =
 
 /**
  * Group device songs into artists, keyed case-insensitively like albums.
+ * A song credited to several artists is listed under each of them.
  * The display name is the first row's spelling.
  */
 fun List<Song>.groupSongsByArtist(): List<Pair<String, List<Song>>> =
-    groupBy { it.artist.trim().lowercase(Locale.ROOT) }
-        .map { (_, songs) -> songs.first().artist.trim() to songs }
+    flatMap { song ->
+        song.artistCredits.map { it.name }.ifEmpty { listOf(song.artist.trim()) }.map { it to song }
+    }
+        .groupBy { (name, _) -> name.lowercase(Locale.ROOT) }
+        .map { (_, rows) -> rows.first().first to rows.map { it.second } }
         .sortedBy { (name, _) -> name.lowercase(Locale.ROOT) }
 
 /**

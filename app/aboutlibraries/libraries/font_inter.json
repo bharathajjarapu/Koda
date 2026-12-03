@@ -1,0 +1,15 @@
+{
+  "uniqueId": "fonts.google:inter",
+  "artifactVersion": "",
+  "name": "Inter",
+  "description": "Inter typeface, bundled with the app.",
+  "website": "https://github.com/rsms/inter",
+  "developers": [
+    {
+      "name": "The Inter Project Authors"
+    }
+  ],
+  "licenses": [
+    "ofl_inter"
+  ]
+}

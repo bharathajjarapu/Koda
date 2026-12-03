@@ -33,8 +33,7 @@ data class MediaNotificationState(
  * Lets a media notification be posted only when what it draws has changed.
  *
  * Media3 rebuilds the notification on every timeline change, and a timeline
- * change is any queue edit: each prefetched stream swapped into an upcoming
- * row, a shuffle order applied, a song added. Every rebuild is a fresh
+ * change includes applying a shuffle order or adding a song. Every rebuild is a fresh
  * `notify()` carrying the cover bitmap again, and apps that watch
  * notifications read each one as a new song or new artwork [verified October
  * 2026 against media3-session 1.11.0's MediaNotificationManager, which posts

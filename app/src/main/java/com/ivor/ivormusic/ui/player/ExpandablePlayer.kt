@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.layout
 import com.ivor.ivormusic.data.Song
 import com.ivor.ivormusic.data.PlayerStyle
-import com.ivor.ivormusic.data.PlaylistDisplayItem
 import com.ivor.ivormusic.ui.components.MiniPlayerContent
 import com.ivor.ivormusic.ui.components.miniSkipGesture
 import com.ivor.ivormusic.ui.components.PLAYER_CONTAINER_SPRING
@@ -136,10 +135,7 @@ fun ExpandablePlayer(
     /** The widest the collapsed pill may grow; unspecified is the full page. */
     collapsedMaxWidth: androidx.compose.ui.unit.Dp = androidx.compose.ui.unit.Dp.Unspecified,
     onArtistClick: (String) -> Unit = {},
-    /** Hand the playing song to the video player; null where there is none. */
-    onWatchAsVideo: (() -> Unit)? = null,
     onAlbumClick: (String) -> Unit = {},
-    onOpenAlbum: (com.ivor.ivormusic.data.PlaylistDisplayItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (currentSong == null) return
@@ -149,13 +145,6 @@ fun ExpandablePlayer(
     // live underneath it. The controller streams the hold-drag-release
     // gesture from the artwork into the wheel.
     val styleWheel = rememberPlayerStyleWheelController()
-    // The session outlives a pause so the artwork freezes on its last frame
-    // instead of dropping back to the still cover; the loop's own play state
-    // follows isPlaying through LocalMotionArtworkPlaying.
-    val motionArtworkSession = rememberMotionArtworkSession(
-        song = currentSong,
-        active = isExpanded && !styleWheel.isOpen
-    )
     // Provided here rather than per style, so every style's progress bar reaches the measured
     // waveform through one wiring instead of eight that can each be forgotten. The scrub
     // interaction travels the same way: each style's transparent Slider still owns the gesture
@@ -177,9 +166,8 @@ fun ExpandablePlayer(
     // a search field underneath keeps input focus and its keyboard stays up.
     // The window is laid out around that keyboard, so the expanded player was
     // squeezed into the space above it: an oval cover, the title over the
-    // controls. Drop the focus and the keyboard as the player opens, the way
-    // VideoPlayerOverlay already does; clearing focus too keeps the field from
-    // calling the keyboard back when the app returns from the background.
+    // controls. Clear focus as the player opens so the keyboard stays
+    // hidden when the app returns from the background.
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
     LaunchedEffect(isExpanded) {
@@ -189,13 +177,7 @@ fun ExpandablePlayer(
         }
     }
 
-    // Keep the screen awake while the expanded player is open and playing,
-    // mirroring the video overlay's hold. Collapsed playback deliberately
-    // holds nothing: audio in the mini pill is meant to survive screen-off.
-    //
-    // Only the hold this effect took is released: opening the paused player
-    // over a playing video mini bar (or vice versa) must not clear the other
-    // player's hold, and a cleared queue disposes this without touching it.
+    // Expanded playback keeps the display awake. Collapsing releases the hold.
     val context = LocalContext.current
     DisposableEffect(isExpanded, isPlaying) {
         val holding = isExpanded && isPlaying
@@ -220,8 +202,6 @@ fun ExpandablePlayer(
     // Both axes come from it, not just the height: the width is how far the
     // dismiss gesture throws the collapsed pill, and in landscape (or on a
     // device that keeps its bar on the side) it is short by the same inset.
-    // VideoPlayerOverlay solves the same problem with BoxWithConstraints; here
-    // the measurement is needed above the layout that would provide it.
     val windowSize = com.ivor.ivormusic.ui.theme.windowDpSize()
     val screenHeight = windowSize.height
     val screenWidth = windowSize.width
@@ -234,8 +214,7 @@ fun ExpandablePlayer(
     val bottomInset = with(density) { bottomWindowInsets.getBottom(this).toDp() }
     
     // Single animated progress (0f = collapsed, 1f = expanded), settling on
-    // the spring the video player's container transform shares with this one
-    // (PlayerContainerTransform.kt). Its overshoot is far below a pixel, so
+    // the container transform spring. Its overshoot is far below a pixel, so
     // the coerce below is a guard rather than something the eye ever sees
     // working.
     //
@@ -373,16 +352,8 @@ fun ExpandablePlayer(
     val haptics = com.ivor.ivormusic.util.rememberKodaHaptics()
     LaunchedEffect(isExpanded) { if (!isExpanded) nowPlayingOptionsOpen.value = false }
     
-    // The collapsed pill's gestures, the same set the video bar answers to:
-    // up expands, down dismisses, and sideways moves the song inside the pill
-    // while the pill itself stays put. Sideways used to be the dismiss, and the
-    // two bars disagreed about it; a sideways swipe on something showing a
-    // song reads as "another song", the way it does on the artwork of every
-    // expanded style.
-    //
-    // The downward drag is a plain state while the finger is on the pill and
-    // an Animatable only for the release, as the video bar does: retargeting an
-    // Animatable on every drag delta lags behind the finger on slower devices.
+    // Up expands the pill, down dismisses it and sideways skips tracks.
+    // Animate only after a downward drag so the pill moves with the finger.
     var miniDragY by remember { mutableFloatStateOf(0f) }
     var isMiniDraggingY by remember { mutableStateOf(false) }
     var isDismissing by remember { mutableStateOf(false) }
@@ -704,13 +675,9 @@ fun ExpandablePlayer(
                     // from the album cover; every style's buttons read
                     // MaterialTheme.colorScheme, so one wrapper covers them
                     // all. The mini player stays on the app theme.
-                    // Local songs carry albumArtUri, YouTube songs only a
-                    // thumbnailUrl (Palette samples at 128px, so the normal
-                    // -res thumbnail is plenty and never 404s like maxres)
                     val playerColorScheme = rememberArtworkColorScheme(
                         enabled = artworkColors,
-                        albumArtUri = currentSong.albumArtUri?.toString()
-                            ?: currentSong.thumbnailUrl,
+                        albumArtUri = currentSong.albumArtUri?.toString(),
                         base = MaterialTheme.colorScheme
                     )
                     MaterialTheme(colorScheme = playerColorScheme) {
@@ -760,8 +727,6 @@ fun ExpandablePlayer(
                             // so there is no style swap to crossfade. The
                             // locals are the ones each style receives below.
                             CompositionLocalProvider(
-                                LocalMotionArtwork provides motionArtworkSession,
-                                LocalMotionArtworkPlaying provides isPlaying,
                                 LocalPlayerWaveform provides playerWaveform,
                                 LocalPlayerScrubInteraction provides scrubInteraction,
                                 LocalScrubReturnPoint provides scrubReturnPoint,
@@ -773,11 +738,8 @@ fun ExpandablePlayer(
                                     viewModel = viewModel,
                                     ambientBackground = ambientBackground,
                                     onCollapse = { onExpandChange(false) },
-                                    onLoadMore = { viewModel.loadMoreRecommendations() },
                                     onArtistClick = onArtistClick,
-                                    onWatchAsVideo = onWatchAsVideo,
                                     onAlbumClick = onAlbumClick,
-                                    onOpenAlbum = onOpenAlbum
                                 )
                             }
                         } else
@@ -804,8 +766,6 @@ fun ExpandablePlayer(
                             label = "PlayerStyleSwap"
                         ) { activeStyle ->
                         CompositionLocalProvider(
-                            LocalMotionArtwork provides motionArtworkSession.takeIf { activeStyle == playerStyle },
-                            LocalMotionArtworkPlaying provides isPlaying,
                             LocalPlayerWaveform provides playerWaveform,
                             LocalPlayerScrubInteraction provides scrubInteraction,
                             LocalScrubReturnPoint provides scrubReturnPoint,
@@ -821,13 +781,8 @@ fun ExpandablePlayer(
                                     viewModel = viewModel,
                                     ambientBackground = ambientBackground,
                                     onCollapse = { onExpandChange(false) },
-                                    onLoadMore = {
-                                        viewModel.loadMoreRecommendations()
-                                    },
                                     onArtistClick = onArtistClick,
-                                    onWatchAsVideo = onWatchAsVideo,
                                     onAlbumClick = onAlbumClick,
-                                    onOpenAlbum = onOpenAlbum
                                 )
                             }
                             PlayerStyle.GESTURE -> {
@@ -835,13 +790,8 @@ fun ExpandablePlayer(
                                     viewModel = viewModel,
                                     ambientBackground = ambientBackground,
                                     onCollapse = { onExpandChange(false) },
-                                    onLoadMore = {
-                                        viewModel.loadMoreRecommendations()
-                                    },
                                     onArtistClick = onArtistClick,
-                                    onWatchAsVideo = onWatchAsVideo,
                                     onAlbumClick = onAlbumClick,
-                                    onOpenAlbum = onOpenAlbum
                                 )
                             }
                             PlayerStyle.EDITORIAL -> {
@@ -849,13 +799,8 @@ fun ExpandablePlayer(
                                     viewModel = viewModel,
                                     ambientBackground = ambientBackground,
                                     onCollapse = { onExpandChange(false) },
-                                    onLoadMore = {
-                                        viewModel.loadMoreRecommendations()
-                                    },
                                     onArtistClick = onArtistClick,
-                                    onWatchAsVideo = onWatchAsVideo,
                                     onAlbumClick = onAlbumClick,
-                                    onOpenAlbum = onOpenAlbum
                                 )
                             }
                             PlayerStyle.POSTER -> {
@@ -863,13 +808,8 @@ fun ExpandablePlayer(
                                     viewModel = viewModel,
                                     ambientBackground = ambientBackground,
                                     onCollapse = { onExpandChange(false) },
-                                    onLoadMore = {
-                                        viewModel.loadMoreRecommendations()
-                                    },
                                     onArtistClick = onArtistClick,
-                                    onWatchAsVideo = onWatchAsVideo,
                                     onAlbumClick = onAlbumClick,
-                                    onOpenAlbum = onOpenAlbum
                                 )
                             }
                             PlayerStyle.BENTO -> {
@@ -877,13 +817,8 @@ fun ExpandablePlayer(
                                     viewModel = viewModel,
                                     ambientBackground = ambientBackground,
                                     onCollapse = { onExpandChange(false) },
-                                    onLoadMore = {
-                                        viewModel.loadMoreRecommendations()
-                                    },
                                     onArtistClick = onArtistClick,
-                                    onWatchAsVideo = onWatchAsVideo,
                                     onAlbumClick = onAlbumClick,
-                                    onOpenAlbum = onOpenAlbum
                                 )
                             }
                             PlayerStyle.STICKER -> {
@@ -891,13 +826,8 @@ fun ExpandablePlayer(
                                     viewModel = viewModel,
                                     ambientBackground = ambientBackground,
                                     onCollapse = { onExpandChange(false) },
-                                    onLoadMore = {
-                                        viewModel.loadMoreRecommendations()
-                                    },
                                     onArtistClick = onArtistClick,
-                                    onWatchAsVideo = onWatchAsVideo,
                                     onAlbumClick = onAlbumClick,
-                                    onOpenAlbum = onOpenAlbum
                                 )
                             }
                             PlayerStyle.MORPH -> {
@@ -905,13 +835,8 @@ fun ExpandablePlayer(
                                     viewModel = viewModel,
                                     ambientBackground = ambientBackground,
                                     onCollapse = { onExpandChange(false) },
-                                    onLoadMore = {
-                                        viewModel.loadMoreRecommendations()
-                                    },
                                     onArtistClick = onArtistClick,
-                                    onWatchAsVideo = onWatchAsVideo,
                                     onAlbumClick = onAlbumClick,
-                                    onOpenAlbum = onOpenAlbum
                                 )
                             }
                             PlayerStyle.DIAL -> {
@@ -919,13 +844,8 @@ fun ExpandablePlayer(
                                     viewModel = viewModel,
                                     ambientBackground = ambientBackground,
                                     onCollapse = { onExpandChange(false) },
-                                    onLoadMore = {
-                                        viewModel.loadMoreRecommendations()
-                                    },
                                     onArtistClick = onArtistClick,
-                                    onWatchAsVideo = onWatchAsVideo,
                                     onAlbumClick = onAlbumClick,
-                                    onOpenAlbum = onOpenAlbum
                                 )
                             }
                             PlayerStyle.HERO -> {
@@ -933,13 +853,8 @@ fun ExpandablePlayer(
                                     viewModel = viewModel,
                                     ambientBackground = ambientBackground,
                                     onCollapse = { onExpandChange(false) },
-                                    onLoadMore = {
-                                        viewModel.loadMoreRecommendations()
-                                    },
                                     onArtistClick = onArtistClick,
-                                    onWatchAsVideo = onWatchAsVideo,
                                     onAlbumClick = onAlbumClick,
-                                    onOpenAlbum = onOpenAlbum
                                 )
                             }
                             PlayerStyle.CUSTOM -> {
@@ -947,13 +862,8 @@ fun ExpandablePlayer(
                                     viewModel = viewModel,
                                     ambientBackground = ambientBackground,
                                     onCollapse = { onExpandChange(false) },
-                                    onLoadMore = {
-                                        viewModel.loadMoreRecommendations()
-                                    },
                                     onArtistClick = onArtistClick,
-                                    onWatchAsVideo = onWatchAsVideo,
                                     onAlbumClick = onAlbumClick,
-                                    onOpenAlbum = onOpenAlbum
                                 )
                             }
                         }
@@ -963,7 +873,6 @@ fun ExpandablePlayer(
                         if (playerFrame.kind == PlayerFrameKind.STAGE) {
                             PlayerCompanionPanel(
                                 viewModel = viewModel,
-                                onLoadMore = { viewModel.loadMoreRecommendations() },
                                 ambientBackground = ambientBackground,
                                 // The stage already keeps the start edge clear.
                                 insets = WindowInsets.safeDrawing.only(

@@ -3,36 +3,30 @@
 package com.ivor.ivormusic.ui.theme
 
 import androidx.compose.material3.Typography
-import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.googlefonts.Font
-import androidx.compose.ui.text.googlefonts.GoogleFont
-import androidx.compose.ui.text.googlefonts.R as GoogleFontsR
 import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.ivor.ivormusic.R
 
 // Material 3 Expressive Typography using Roboto Flex Variable Font
 // Using FontVariation.width() for wider/condensed text styles
 
-// Google Font Provider
-val provider = GoogleFont.Provider(
-    providerAuthority = "com.google.android.gms.fonts",
-    providerPackage = "com.google.android.gms",
-    certificates = GoogleFontsR.array.com_google_android_gms_fonts_certs
+private fun bundledFont(resId: Int, weight: FontWeight) = Font(
+    resId = resId,
+    weight = weight,
+    variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)),
 )
-
-val RobotoFlexFont = GoogleFont("Roboto Flex")
 
 // Standard width (100f) - for body text and regular content
 val RobotoFlex = FontFamily(
     Font(
-        googleFont = RobotoFlexFont,
-        fontProvider = provider,
+        resId = R.font.roboto_flex_variable,
         weight = FontWeight.Normal,
         variationSettings = FontVariation.Settings(
             FontVariation.width(100f),
@@ -41,45 +35,36 @@ val RobotoFlex = FontFamily(
     )
 )
 
-val MontserratFont = GoogleFont("Montserrat")
-
 val MontserratFamily = FontFamily(
-    Font(googleFont = MontserratFont, fontProvider = provider, weight = FontWeight.Black),
-    Font(googleFont = MontserratFont, fontProvider = provider, weight = FontWeight.ExtraBold),
-    Font(googleFont = MontserratFont, fontProvider = provider, weight = FontWeight.Bold),
-    Font(googleFont = MontserratFont, fontProvider = provider, weight = FontWeight.SemiBold),
-    Font(googleFont = MontserratFont, fontProvider = provider, weight = FontWeight.Medium),
-    Font(googleFont = MontserratFont, fontProvider = provider, weight = FontWeight.Normal),
-    Font(googleFont = MontserratFont, fontProvider = provider, weight = FontWeight.Light),
+    bundledFont(R.font.montserrat_variable, FontWeight.Black),
+    bundledFont(R.font.montserrat_variable, FontWeight.ExtraBold),
+    bundledFont(R.font.montserrat_variable, FontWeight.Bold),
+    bundledFont(R.font.montserrat_variable, FontWeight.SemiBold),
+    bundledFont(R.font.montserrat_variable, FontWeight.Medium),
+    bundledFont(R.font.montserrat_variable, FontWeight.Normal),
+    bundledFont(R.font.montserrat_variable, FontWeight.Light),
 )
 
-// Lyric faces (Customization -> Lyrics). Downloaded through the same Google
-// Fonts provider as the rest, so they cost nothing in the APK; where the
-// provider is missing the platform font stands in, as it does for Montserrat.
-// Each declares the weights the page offers, 500 to 800.
-private fun lyricFamily(name: String, weights: List<FontWeight>): FontFamily {
-    val font = GoogleFont(name)
-    return FontFamily(weights.map { Font(googleFont = font, fontProvider = provider, weight = it) })
-}
+private fun lyricFamily(resId: Int, weights: List<FontWeight>): FontFamily =
+    FontFamily(weights.map { bundledFont(resId, it) })
 
 private val LyricWeights = listOf(
     FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold, FontWeight.ExtraBold
 )
 
 /** Inter: the open grotesque nearest Apple's SF Pro, the lyrics' default face. */
-val InterFamily = lyricFamily("Inter", LyricWeights)
+val InterFamily = lyricFamily(R.font.inter_variable, LyricWeights)
 
 /** Nunito: a rounded face for the lyrics. */
-val NunitoFamily = lyricFamily("Nunito", LyricWeights)
+val NunitoFamily = lyricFamily(R.font.nunito_variable, LyricWeights)
 
 /** Lora: a book serif for the lyrics; it stops at Bold, which stands in for ExtraBold. */
-val LoraFamily = lyricFamily("Lora", listOf(FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold))
+val LoraFamily = lyricFamily(R.font.lora_variable, listOf(FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold))
 
 // Medium width (110f) - for section headers
 val RobotoFlexMediumWidth = FontFamily(
     Font(
-        googleFont = RobotoFlexFont,
-        fontProvider = provider,
+        resId = R.font.roboto_flex_variable,
         weight = FontWeight.SemiBold,
         variationSettings = FontVariation.Settings(
             FontVariation.width(110f),

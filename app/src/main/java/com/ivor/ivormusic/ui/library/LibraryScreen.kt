@@ -4,7 +4,6 @@ import com.ivor.ivormusic.ui.components.DismissibleSnackbarHost
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import com.ivor.ivormusic.R
-import com.ivor.ivormusic.ui.components.displaySubtitle
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
@@ -24,16 +23,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -62,22 +57,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -92,12 +83,10 @@ import coil.compose.AsyncImage
 import androidx.compose.ui.platform.LocalContext
 import com.ivor.ivormusic.ui.components.PredictiveBackStack
 import com.ivor.ivormusic.data.PlaylistDisplayItem
-import com.ivor.ivormusic.data.PlaylistMode
+import com.ivor.ivormusic.data.PlaylistRepository
 import com.ivor.ivormusic.data.Song
-import com.ivor.ivormusic.data.SongSource
 import com.ivor.ivormusic.data.ThemePreferences
 import com.ivor.ivormusic.data.albumArtistLabel
-import com.ivor.ivormusic.data.googleImageAtSize
 import com.ivor.ivormusic.data.groupSongsByAlbum
 import com.ivor.ivormusic.data.groupSongsByArtist
 import com.ivor.ivormusic.data.isUnknownAlbum
@@ -106,7 +95,6 @@ import com.ivor.ivormusic.data.sortedInAlbumOrder
 import com.ivor.ivormusic.ui.artist.ArtistScreen
 import com.ivor.ivormusic.ui.components.ExpressivePullToRefresh
 import com.ivor.ivormusic.ui.components.VideoThumbnail
-import com.ivor.ivormusic.ui.downloads.MusicPlaylistDownloadAction
 import com.ivor.ivormusic.ui.player.rememberArtworkColorScheme
 import com.ivor.ivormusic.ui.theme.MontserratFamily
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -114,39 +102,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import com.ivor.ivormusic.ui.home.HomeViewModel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.async
-import androidx.lifecycle.viewModelScope
-import androidx.compose.material.icons.rounded.CloudUpload
 import kotlin.math.roundToInt
-
-/**
- * Feeds the app synthesizes rather than fetches, and the account's own
- * built-ins. None of them is a playlist that could be kept: "LM" (Your Likes)
- * and "LL" are assembled locally, "RTM" is the generated Supermix, and Watch
- * Later is the account's own list, already in the library by definition.
- */
-private val NON_SAVABLE_PLAYLIST_IDS =
-    setOf("LM", "VLLM", "LL", "VLLL", "RTM", "WL", "VLWL", READY_OFFLINE_ID)
-
-/**
- * The synthetic playlist id behind "Ready offline".
- *
- * Deliberately not id-shaped: it never reaches YouTube, and the point of a
- * value nothing upstream could return is that a mistake routing it somewhere
- * that expects a real playlist id fails loudly instead of quietly fetching
- * someone else's list.
- */
-const val READY_OFFLINE_ID = "READY_OFFLINE"
-
-/**
- * Playlists with no page anywhere to link to.
- *
- * A share url is built by pasting the id into a music.youtube.com playlist
- * link, which for a feed assembled on this device produces a link that opens
- * nothing. "LM" is absent because Liked Music genuinely is a YouTube playlist
- * with that id; "RTM" and "Ready offline" are not.
- */
-private val NON_SHAREABLE_PLAYLIST_IDS = setOf("RTM", READY_OFFLINE_ID)
 
 /**
  * The Main Library Navigation Hub.
@@ -160,24 +116,15 @@ private val NON_SHAREABLE_PLAYLIST_IDS = setOf("RTM", READY_OFFLINE_ID)
 @Composable
 fun LibraryContent(
     songs: List<Song>,
-    onSongClick: (Song) -> Unit,
-    onPlaylistClick: (PlaylistDisplayItem) -> Unit = {},
-    /** Open a musician's video-mode channel page, from the artist screen. */
-    onOpenChannel: ((String) -> Unit)? = null,
     onPlayQueue: (List<Song>, Song?) -> Unit,
     /** Play a collection with shuffle mode on; see PlayerViewModel.playQueueShuffled. */
     onShuffleQueue: (List<Song>) -> Unit,
     contentPadding: PaddingValues,
     viewModel: HomeViewModel,
-    isDarkMode: Boolean,
-    isLocalLibrary: Boolean = true,
-    onDownloadsClick: () -> Unit = {},
     initialArtist: String? = null,
-    /** [initialArtist]'s channel id, when the song that named it carried one. */
-    initialArtistId: String? = null,
     onInitialArtistConsumed: () -> Unit = {},
     /**
-     * Whether the next hand-off ([initialArtist], [initialPlaylist] or
+     * Whether the next hand-off ([initialArtist] or
      * [initialAlbum]) came from another tab. Back from what it opens - or from
      * anything reached inside it - returns to that tab through
      * [onReturnToCaller] instead of the Library root: the excursion was never
@@ -188,14 +135,6 @@ fun LibraryContent(
     /** End an excursion that began on another tab: go back to that tab. */
     onReturnToCaller: () -> Unit = {},
     /**
-     * Open straight onto a playlist, for callers outside the Library that have
-     * one in hand - Spotlight's shortcut grid and shelves. Same hand-off shape
-     * as [initialArtist]: the caller clears it through the consumed callback so
-     * coming back to the tab later does not re-open the playlist.
-     */
-    initialPlaylist: PlaylistDisplayItem? = null,
-    onInitialPlaylistConsumed: () -> Unit = {},
-    /**
      * Open straight onto a device album, named rather than passed whole: the
      * album route is built from a name plus that album's songs, and the player
      * - the one caller - has a [Song] and no list. The songs are gathered here
@@ -203,7 +142,6 @@ fun LibraryContent(
      */
     initialAlbum: String? = null,
     onInitialAlbumConsumed: () -> Unit = {},
-    onStatsClick: () -> Unit = {},
     /**
      * Long-press on a song row. Hoisted rather than handled here because the
      * options sheet acts on the player, and HomeScreen is where the
@@ -229,32 +167,16 @@ fun LibraryContent(
 ) {
     var currentRoute by rememberSaveable { mutableStateOf(LibraryRoute.Main) }
     LaunchedEffect(Unit) {
-        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-            // The other routes are disabled or need arguments that are not saved.
-            when (currentRoute) {
-                LibraryRoute.Main, LibraryRoute.Stats, LibraryRoute.History, LibraryRoute.CreatePlaylist -> Unit
-                else -> currentRoute = LibraryRoute.Main
-            }
-        }
-    }
-
-    // Cached-in-full songs. Re-read whenever the tab comes back to its root,
-    // because the cache changes as a side effect of listening: songs arrive by
-    // being played and leave by being evicted, so a value collected once at
-    // first composition would be stale by the time anyone looked at it again.
-    val readyOffline by viewModel.readyOffline.collectAsState()
-    LaunchedEffect(currentRoute) {
-        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && currentRoute == LibraryRoute.Main) {
-            viewModel.refreshReadyOffline()
+        // Routes that need arguments cannot recover from saved state alone.
+        when (currentRoute) {
+            LibraryRoute.Main, LibraryRoute.Stats, LibraryRoute.History, LibraryRoute.CreatePlaylist -> Unit
+            else -> currentRoute = LibraryRoute.Main
         }
     }
 
     // Arguments for routes
     var selectedPlaylist by remember { mutableStateOf<PlaylistDisplayItem?>(null) }
     var selectedArtistName by remember { mutableStateOf<String?>(null) }
-    // The UC id behind the artist route when one resolved it (similar-artist
-    // taps carry it); null means the screen resolves from the name itself.
-    var selectedArtistId by remember { mutableStateOf<String?>(null) }
     // True while the open route is an excursion handed over from another tab:
     // back from it, or from anything opened inside it, ends the excursion on
     // that tab rather than on the Library root. Set with the hand-off that
@@ -262,13 +184,9 @@ fun LibraryContent(
     var returnsToCaller by remember { mutableStateOf(false) }
     var selectedAlbumName by remember { mutableStateOf<String?>(null) }
     var selectedAlbumSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
-    // What the Library already holds of a YouTube album opened as a release
-    // page, shown if the full track list cannot be fetched (offline). Keyed by
-    // the release id, so it never reaches a playlist opened any other way.
-    var selectedPlaylistFallback by remember { mutableStateOf<Pair<String, List<Song>>?>(null) }
 
     // The pages under the open one, for a route opened from inside another
-    // (an album or a similar artist from an artist page). Back returns to the
+    // (an album from an artist page). Back returns to the
     // top of it before anything else, so artist -> album -> back lands on the
     // artist rather than skipping to the root. Search has always worked this
     // way; the Library did not (#372). Emptied whenever the root is reached or
@@ -285,10 +203,8 @@ fun LibraryContent(
                 route = currentRoute,
                 playlist = selectedPlaylist,
                 artistName = selectedArtistName,
-                artistId = selectedArtistId,
                 albumName = selectedAlbumName,
-                albumSongs = selectedAlbumSongs,
-                playlistFallback = selectedPlaylistFallback
+                albumSongs = selectedAlbumSongs
             )
         )
         poppingHistory = false
@@ -304,39 +220,10 @@ fun LibraryContent(
         if (currentRoute == LibraryRoute.Main) backHistory.clear()
     }
 
-    /**
-     * Open an album from the Library's own songs.
-     *
-     * The Albums tab groups the songs the Library holds - history, likes,
-     * downloads - so for a YouTube album that is often one song, the one that
-     * was played. Opening it as that group showed an album of one. When the
-     * songs name their release (`albumId`, an MPRE browse id) and none is a
-     * device file, the release page opens instead: the whole album, in its
-     * order, with what is already here as the offline fallback. A device
-     * album is its files, so it opens as before.
-     */
     fun openAlbum(album: String, albumSongs: List<Song>) {
-        val releaseId = albumSongs
-            .mapNotNull { it.albumId?.takeIf { id -> id.startsWith("MPRE") } }
-            .groupingBy { it }.eachCount()
-            .maxByOrNull { it.value }?.key
-        if (releaseId != null && albumSongs.none { it.source == SongSource.LOCAL }) {
-            val first = albumSongs.first()
-            selectedPlaylist = PlaylistDisplayItem(
-                name = album,
-                url = releaseId,
-                uploaderName = first.artist,
-                thumbnailUrl = first.highResThumbnailUrl ?: first.thumbnailUrl,
-                releaseType = first.releaseType,
-                releaseYear = first.releaseYear
-            )
-            selectedPlaylistFallback = releaseId to albumSongs
-            currentRoute = LibraryRoute.Playlist
-        } else {
-            selectedAlbumName = album
-            selectedAlbumSongs = albumSongs
-            currentRoute = LibraryRoute.Album
-        }
+        selectedAlbumName = album
+        selectedAlbumSongs = albumSongs
+        currentRoute = LibraryRoute.Album
     }
 
     // Handle initial deep link to artist
@@ -344,21 +231,9 @@ fun LibraryContent(
         if (initialArtist != null) {
             startFresh()
             selectedArtistName = initialArtist
-            selectedArtistId = initialArtistId
             returnsToCaller = initialReturnToCaller
             currentRoute = LibraryRoute.Artist
             onInitialArtistConsumed()
-        }
-    }
-
-    // Handle initial deep link to a playlist
-    LaunchedEffect(initialPlaylist) {
-        if (initialPlaylist != null) {
-            startFresh()
-            selectedPlaylist = initialPlaylist
-            returnsToCaller = initialReturnToCaller
-            currentRoute = LibraryRoute.Playlist
-            onInitialPlaylistConsumed()
         }
     }
 
@@ -381,45 +256,25 @@ fun LibraryContent(
         }
     }
 
-    // A Spotify link shared into the app opens the import screen on it. The
-    // link is held here rather than read from the flow by the screen, so it
-    // survives being consumed.
-    var spotifyImportLink by remember { mutableStateOf<String?>(null) }
-    val pendingSpotifyImport by viewModel.pendingSpotifyImport.collectAsState()
-    LaunchedEffect(pendingSpotifyImport) {
-        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) return@LaunchedEffect
-        pendingSpotifyImport?.let { link ->
-            spotifyImportLink = link
-            startFresh()
-            returnsToCaller = false
-            currentRoute = LibraryRoute.SpotifyImport
-            viewModel.consumeSpotifyImportRequest()
-        }
-    }
-
     // Expressive motion physics for screen pushes/pops
     val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
 
     // Back from any Library route: out to the tab an excursion began on, or
     // to the root. One function, so every screen's back control and the
-    // system gesture agree with each other. ImportSongs and AddSongs are the
-    // two-level routes: they are only ever reached from an open playlist, so
-    // back returns there - and deliberately before the excursion check, which
-    // must keep waiting for the back that leaves the playlist itself.
+    // system gesture agree with each other. Add Songs returns to the playlist
+    // before the excursion check, which waits for the back that leaves the playlist.
     // A page opened from inside another returns to it first (backHistory).
     fun back() {
-        if (currentRoute == LibraryRoute.ImportSongs || currentRoute == LibraryRoute.AddSongs) {
+        if (currentRoute == LibraryRoute.AddSongs) {
             poppingHistory = false
             currentRoute = LibraryRoute.Playlist
         } else if (backHistory.isNotEmpty()) {
             val entry = backHistory.removeAt(backHistory.lastIndex)
             selectedPlaylist = entry.playlist
             selectedArtistName = entry.artistName
-            selectedArtistId = entry.artistId
             selectedAlbumName = entry.albumName
             selectedAlbumSongs = entry.albumSongs
-            selectedPlaylistFallback = entry.playlistFallback
             poppingHistory = true
             currentRoute = entry.route
         } else if (returnsToCaller) {
@@ -436,13 +291,10 @@ fun LibraryContent(
     val mainScreen: @Composable () -> Unit = {
             LibraryMainScreen(
                 songs = songs,
-                isLocalLibrary = isLocalLibrary,
                 viewModel = viewModel,
                 contentPadding = contentPadding,
-                onSongClick = onSongClick,
                 onPlayQueue = onPlayQueue,
                 onShuffleQueue = onShuffleQueue,
-                onDownloadsClick = onDownloadsClick,
                 onNavigateToPlaylist = { playlist ->
                     startFresh()
                     selectedPlaylist = playlist
@@ -451,17 +303,6 @@ fun LibraryContent(
                 onNavigateToArtist = { artist ->
                     startFresh()
                     selectedArtistName = artist
-                    selectedArtistId = null
-                    returnsToCaller = false
-                    currentRoute = LibraryRoute.Artist
-                },
-                // A followed artist carries the id it was followed by, so
-                // the page opens on that artist rather than on whoever a
-                // search for the name finds first.
-                onNavigateToFollowedArtist = { artist ->
-                    startFresh()
-                    selectedArtistName = artist.name
-                    selectedArtistId = artist.id.takeIf { it.startsWith("UC") }
                     returnsToCaller = false
                     currentRoute = LibraryRoute.Artist
                 },
@@ -473,14 +314,6 @@ fun LibraryContent(
                 onNavigateToHistory = {
                     startFresh()
                     currentRoute = LibraryRoute.History
-                },
-                readyOfflineCount = readyOffline.songs.size,
-                readyOfflineBytes = readyOffline.totalBytes,
-                readyOfflineUnnamed = readyOffline.unnamedCount,
-                readyOfflineHistoryDisabled = readyOffline.historyDisabled,
-                onReadyOfflineClick = {
-                    startFresh()
-                    currentRoute = LibraryRoute.ReadyOffline
                 },
                 onCreatePlaylist = {
                     startFresh()
@@ -500,27 +333,14 @@ fun LibraryContent(
             LibraryRoute.Main -> Spacer(Modifier.fillMaxSize())
             LibraryRoute.Playlist -> {
                 selectedPlaylist?.let { playlist ->
-                    // A release opened from the Library (a saved album, a
-                    // hand-off from Spotlight) reads as an album: its kind,
-                    // artist and year in the header, and no playlist editing.
-                    val isAlbumRelease = playlist.releaseType != null || playlist.id.startsWith("MPRE")
                     PlaylistDetailScreen(
                         playlist = playlist,
                         onBack = { back() },
                         onPlayQueue = onPlayQueue,
                         onShuffleQueue = onShuffleQueue,
                         viewModel = viewModel,
-                        isAlbum = isAlbumRelease,
-                        fallbackSongs = selectedPlaylistFallback
-                            ?.takeIf { it.first == playlist.id }?.second.orEmpty(),
                         onSongLongPress = onSongLongPress,
                         onEnqueueSong = onEnqueueSong,
-                        onAddSongsRequest = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) null else {
-                            {
-                                poppingHistory = false
-                                currentRoute = LibraryRoute.ImportSongs
-                            }
-                        },
                         onSearchSongsRequest = {
                             poppingHistory = false
                             currentRoute = LibraryRoute.AddSongs
@@ -541,7 +361,7 @@ fun LibraryContent(
                             stringResource(R.string.various_artists)
                         ),
                         itemCount = selectedAlbumSongs.size,
-                        thumbnailUrl = selectedAlbumSongs.firstOrNull()?.albumArtUri.toString()
+                        thumbnailUrl = selectedAlbumSongs.firstNotNullOfOrNull { it.albumArtUri?.toString() }
                     )
                     PlaylistDetailScreen(
                         playlist = albumItem,
@@ -553,8 +373,6 @@ fun LibraryContent(
                         isAlbum = true,
                         onSongLongPress = onSongLongPress,
                         onEnqueueSong = onEnqueueSong,
-                        // An album is not an editable local playlist.
-                        onAddSongsRequest = null,
                         onSearchSongsRequest = null
                     )
                 }
@@ -563,32 +381,13 @@ fun LibraryContent(
                 selectedArtistName?.let { artist ->
                     ArtistScreen(
                         artistName = artist,
-                        artistId = selectedArtistId ?: artist,
-                        songs = songs, // Pass all songs, screen filters locally or fetches
+                        songs = songs,
                         onBack = { back() },
                         onPlayQueue = onPlayQueue,
                         onShuffleQueue = onShuffleQueue,
-                        onSongClick = onSongClick,
                         onAlbumClick = { album, songs -> pushHistory(); openAlbum(album, songs) },
-                        onOpenAlbum = { albumItem ->
-                            pushHistory()
-                            selectedPlaylist = albumItem
-                            currentRoute = LibraryRoute.Playlist
-                        },
                         viewModel = viewModel,
-                        onSongLongPress = onSongLongPress,
-                        onOpenChannel = onOpenChannel,
-                        onOpenArtist = { name, id ->
-                            pushHistory()
-                            selectedArtistName = name
-                            selectedArtistId = id
-                            currentRoute = LibraryRoute.Artist
-                        },
-                        onOpenPlaylist = { playlist ->
-                            pushHistory()
-                            selectedPlaylist = playlist
-                            currentRoute = LibraryRoute.Playlist
-                        }
+                        onSongLongPress = onSongLongPress
                     )
                 }
             }
@@ -608,45 +407,10 @@ fun LibraryContent(
                     contentPadding = contentPadding
                 )
             }
-            LibraryRoute.ReadyOffline -> if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                // Same shape as the Album route: a synthetic playlist item over
-                // preloaded songs, so play-all, shuffle, search and the
-                // long-press options sheet all come for free. The sheet is what
-                // makes the list actionable - Download on a row promotes a song
-                // out of the evictable cache and into a permanent copy.
-                val readyOfflineItem = PlaylistDisplayItem(
-                    name = "Ready offline",
-                    url = READY_OFFLINE_ID,
-                    uploaderName = "On this device",
-                    itemCount = readyOffline.songs.size,
-                    thumbnailUrl = readyOffline.songs.firstOrNull()?.thumbnailUrl
-                )
-                PlaylistDetailScreen(
-                    playlist = readyOfflineItem,
-                    onBack = { back() },
-                    onPlayQueue = onPlayQueue,
-                    onShuffleQueue = onShuffleQueue,
-                    viewModel = viewModel,
-                    preloadedSongs = readyOffline.songs,
-                    isAlbum = false,
-                    onSongLongPress = onSongLongPress,
-                    onEnqueueSong = onEnqueueSong,
-                    // A cache view, not an editable local playlist.
-                    onAddSongsRequest = null,
-                    onSearchSongsRequest = null
-                )
-            } else Unit
             LibraryRoute.CreatePlaylist -> {
                 PlaylistStudioScreen(
                     viewModel = viewModel,
                     onBack = { back() },
-                    onImportFromSpotify = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) null else {
-                        {
-                            startFresh()
-                            spotifyImportLink = null
-                            currentRoute = LibraryRoute.SpotifyImport
-                        }
-                    },
                     onCreated = { created ->
                         // Straight onto the new playlist; back from there goes
                         // to the root, the same as any playlist opened from it.
@@ -657,41 +421,17 @@ fun LibraryContent(
                     }
                 )
             }
-            LibraryRoute.ImportSongs -> if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                selectedPlaylist?.let { target ->
-                    PlaylistImportScreen(
-                        targetPlaylist = target,
-                        viewModel = viewModel,
-                        onBack = { back() },
-                        onDone = { back() }
-                    )
-                }
-            } else Unit
-            LibraryRoute.SpotifyImport -> if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                SpotifyImportScreen(
-                    initialLink = spotifyImportLink,
-                    viewModel = viewModel,
-                    onBack = { back() },
-                    onCreated = { created ->
-                        startFresh()
-                        selectedPlaylist = created
-                        returnsToCaller = false
-                        currentRoute = LibraryRoute.Playlist
-                    }
-                )
-            } else Unit
             LibraryRoute.AddSongs -> {
                 selectedPlaylist?.let { target ->
-                    val localIds by viewModel.localPlaylistIds.collectAsState()
                     PlaylistAddSongsScreen(
                         targetPlaylist = target,
-                        targetIsLocal = target.id in localIds,
                         viewModel = viewModel,
                         onBack = { back() },
                         onDone = { back() }
                     )
                 }
             }
+            else -> Unit
         }
     }
 
@@ -711,7 +451,7 @@ fun LibraryContent(
             ) {
                 // The list marks what is open beside it.
                 val openItem = when (currentRoute) {
-                    LibraryRoute.Playlist, LibraryRoute.ImportSongs, LibraryRoute.AddSongs ->
+                    LibraryRoute.Playlist, LibraryRoute.AddSongs ->
                         LibraryOpenItem(playlistId = selectedPlaylist?.id)
                     LibraryRoute.Album -> LibraryOpenItem(albumName = selectedAlbumName)
                     LibraryRoute.Artist -> LibraryOpenItem(artistName = selectedArtistName)
@@ -750,11 +490,10 @@ fun LibraryContent(
         onBack = { back() },
         // An excursion's back lands on another tab, not on the root the peel
         // would reveal, so it is not previewed; the tab slide carries it.
-        // ImportSongs and AddSongs back onto the playlist, not the root the
-        // peel shows, so they are not previewed either.
+        // Add Songs returns to the playlist, so it does not preview the Library root.
         previewable = currentRoute != LibraryRoute.Main && !returnsToCaller &&
             backHistory.isEmpty() &&
-            currentRoute != LibraryRoute.ImportSongs && currentRoute != LibraryRoute.AddSongs,
+            currentRoute != LibraryRoute.AddSongs,
         background = mainScreen
     ) { committedByGesture ->
     AnimatedContent(
@@ -797,21 +536,17 @@ private data class LibraryBackEntry(
     val route: LibraryRoute,
     val playlist: PlaylistDisplayItem?,
     val artistName: String?,
-    val artistId: String?,
     val albumName: String?,
-    val albumSongs: List<Song>,
-    val playlistFallback: Pair<String, List<Song>>?
+    val albumSongs: List<Song>
 )
 
 enum class LibraryRoute {
-    Main, Playlist, Album, Artist, Stats, History, ReadyOffline,
-    /** The immersive local-playlist creation flow (PlaylistStudioScreen). */
+    Main, Playlist, Album, Artist, Stats, History,
+    // Keep names from older rememberSaveable state.
+    ReadyOffline,
     CreatePlaylist,
-    /** "Add from your playlists" into the open local playlist (PlaylistImportScreen). */
     ImportSongs,
-    /** Recents, likes and a YouTube Music search into the open playlist (PlaylistAddSongsScreen). */
     AddSongs,
-    /** A Spotify playlist or album, matched on YouTube Music into a new device playlist (SpotifyImportScreen). */
     SpotifyImport
 }
 
@@ -952,10 +687,7 @@ private fun <T> LibrarySortButton(
 }
 
 /**
- * Sort orders for the Playlists tab. Default is the Library's own order -
- * device playlists, then saved ones, then the account's in YouTube's order -
- * which says something none of the others can. Persisted by name, so the
- * constants are frozen.
+ * Sort orders for the Playlists tab. The preference stores the enum name.
  */
 enum class LibraryPlaylistSort(val label: Int, val icon: ImageVector) {
     Default(R.string.lib_pl_sort_default, Icons.Rounded.Restore),
@@ -979,16 +711,13 @@ enum class LibraryPlaylistSort(val label: Int, val icon: ImageVector) {
             Name -> playlists.sortedWith(byName)
             // An unknown count (-1) sorts last rather than as an empty list.
             MostSongs -> playlists.sortedWith(compareByDescending<PlaylistDisplayItem> { it.itemCount }.then(byName))
-            Creator -> playlists.sortedWith(
-                compareBy<PlaylistDisplayItem> { it.uploaderName.isBlank() }
-                    .thenBy { it.uploaderName.lowercase() }
-                    .then(byName)
-            )
+            Creator -> playlists
         }
     }
 
     companion object {
-        fun from(name: String?): LibraryPlaylistSort = entries.firstOrNull { it.name == name } ?: Default
+        fun from(name: String?): LibraryPlaylistSort =
+            entries.firstOrNull { it.name == name && it != Creator } ?: Default
     }
 }
 
@@ -1004,26 +733,16 @@ enum class LibrarySortOption(val label: String, val icon: ImageVector) {
 @Composable
 fun LibraryMainScreen(
     songs: List<Song>,
-    isLocalLibrary: Boolean,
     viewModel: HomeViewModel,
     contentPadding: PaddingValues,
-    onSongClick: (Song) -> Unit,
     onPlayQueue: (List<Song>, Song?) -> Unit,
     /** Play a collection with shuffle mode on; see PlayerViewModel.playQueueShuffled. */
     onShuffleQueue: (List<Song>) -> Unit,
-    onDownloadsClick: () -> Unit,
     onNavigateToPlaylist: (PlaylistDisplayItem) -> Unit,
     onNavigateToArtist: (String) -> Unit,
-    onNavigateToFollowedArtist: (com.ivor.ivormusic.data.TasteArtist) -> Unit = {},
     onNavigateToAlbum: (String, List<Song>) -> Unit,
     onNavigateToStats: () -> Unit,
     onNavigateToHistory: () -> Unit,
-    /** Songs cached in full; the entry point hides itself when nothing is. */
-    readyOfflineCount: Int = 0,
-    readyOfflineBytes: Long = 0L,
-    readyOfflineUnnamed: Int = 0,
-    readyOfflineHistoryDisabled: Boolean = false,
-    onReadyOfflineClick: () -> Unit = {},
     /** Opens the immersive creation flow. Required: a silent default here is
      * a New playlist button that does nothing. */
     onCreatePlaylist: () -> Unit,
@@ -1032,34 +751,17 @@ fun LibraryMainScreen(
     onNavigateToSettings: () -> Unit = {},
     onRequestAudioPermission: (() -> Unit)? = null
 ) {
-    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
-    val musicModePlaylists by viewModel.musicModePlaylists.collectAsState()
-    // Offline, downloaded playlists join the grid even when they are not in
-    // the library (playlistsForOffline). Those are neither the user's own nor
-    // saved, so the grid must not offer to rename or delete them.
     val libraryPlaylists by viewModel.userPlaylists.collectAsState()
-    val downloadedOnlyPlaylistIds = remember(musicModePlaylists, libraryPlaylists) {
-        val inLibrary = libraryPlaylists.mapTo(hashSetOf()) { it.id }
-        musicModePlaylists.mapNotNullTo(hashSetOf()) { it.id.takeIf { id -> id !in inLibrary } }
-    }
-    val playlistModes by viewModel.playlistModes.collectAsState()
-    val localPlaylistIds by viewModel.localPlaylistIds.collectAsState()
-    val savedPlaylistIds by viewModel.savedPlaylistIds.collectAsState()
-    val hiddenPlaylists by viewModel.hiddenPlaylists.collectAsState()
     val likedSongs by viewModel.likedSongs.collectAsState()
-    val downloadedSongs by viewModel.downloadedSongs.collectAsState()
     val recentlyPlayed by viewModel.recentlyPlayed.collectAsState()
     val playCounts by viewModel.playCounts.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val isLibraryRefreshing by viewModel.isLibraryRefreshing.collectAsState()
-    val isYouTubeConnected by viewModel.isYouTubeConnected.collectAsState()
 
     // Sort order sticks across launches, so it lives in prefs rather than in
     // rememberSaveable. Matched by name instead of valueOf so an option
     // removed in a later version falls back to Title instead of throwing.
     val context = LocalContext.current
-    val todayLabel = stringResource(R.string.sc_today)
-    val yesterdayLabel = stringResource(R.string.lh_yesterday)
     val themePreferences = remember(context) { ThemePreferences(context) }
 
     // The open tab is persisted for the same reason, and it is the same bug:
@@ -1085,36 +787,23 @@ fun LibraryMainScreen(
             ?: LibrarySortOption.Title
     }
 
-    LaunchedEffect(if (localEdition) songs else Unit) {
+    LaunchedEffect(songs) {
         viewModel.refreshRecentlyPlayed()
     }
 
-    // The library is what the user OWNS or SAVED — never the recommendation
-    // feed. Local mode: device songs + downloads. YouTube mode: downloads +
-    // liked songs (the `songs` param carries home recommendations there).
-    val librarySongs = remember(songs, downloadedSongs, likedSongs, isLocalLibrary) {
-        if (localEdition) {
-            songs
-        } else if (isLocalLibrary) {
-            (songs + downloadedSongs).distinctBy { it.id }
-        } else {
-            (downloadedSongs + likedSongs).distinctBy { it.id }
-        }
-    }
-
-    val sortedSongs = remember(librarySongs, sortOption, playCounts) {
+    val sortedSongs = remember(songs, sortOption, playCounts) {
         when (sortOption) {
-            LibrarySortOption.Title -> librarySongs.sortedBy { it.title.lowercase() }
-            LibrarySortOption.Artist -> librarySongs.sortedBy { it.artist.lowercase() }
-            LibrarySortOption.Album -> librarySongs.sortedBy { it.album.lowercase() }
+            LibrarySortOption.Title -> songs.sortedBy { it.title.lowercase() }
+            LibrarySortOption.Artist -> songs.sortedBy { it.artist.lowercase() }
+            LibrarySortOption.Album -> songs.sortedBy { it.album.lowercase() }
             // Never-played songs land at the bottom in a stable alphabetical
             // order rather than whatever order the library happened to build in
-            LibrarySortOption.MostPlayed -> librarySongs.sortedWith(
+            LibrarySortOption.MostPlayed -> songs.sortedWith(
                 compareByDescending<Song> { playCounts[it.id] ?: 0 }
                     .thenBy { it.title.lowercase() }
             )
             // Songs with no known add date (see Song.dateAdded) sort last
-            LibrarySortOption.RecentlyAdded -> librarySongs.sortedWith(
+            LibrarySortOption.RecentlyAdded -> songs.sortedWith(
                 compareByDescending<Song> { it.dateAdded ?: Long.MIN_VALUE }
                     .thenBy { it.title.lowercase() }
             )
@@ -1154,12 +843,6 @@ fun LibraryMainScreen(
                     modifier = Modifier.weight(1f, fill = false)
                 )
 
-                // New playlist sits in the header, not in a floating button.
-                // A FAB anchored above the nav pill and both mini players rode
-                // halfway up the screen whenever music and a video were both
-                // loaded (#299), over the very rows it was meant to sit below.
-                // Downloads and History, the menu's other entries, already have
-                // rows of their own in the All tab's shortcuts card.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalIconButton(
                         onClick = onCreatePlaylist,
@@ -1175,19 +858,17 @@ fun LibraryMainScreen(
                     ) {
                         Icon(Icons.Rounded.Insights, contentDescription = stringResource(R.string.cd_listening_stats), modifier = Modifier.size(24.dp))
                     }
-                    if (localEdition) {
-                        FilledTonalIconButton(
-                            onClick = onNavigateToSettings,
-                            modifier = Modifier.size(56.dp),
-                            shapes = IconButtonDefaults.shapes()
-                        ) {
-                            Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.cd_settings))
-                        }
+                    FilledTonalIconButton(
+                        onClick = onNavigateToSettings,
+                        modifier = Modifier.size(56.dp),
+                        shapes = IconButtonDefaults.shapes()
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.cd_settings))
                     }
                 }
             }
 
-            if (localEdition && onRequestAudioPermission != null && selectedTab != LibraryTab.All) {
+            if (onRequestAudioPermission != null && selectedTab != LibraryTab.All) {
                 TextButton(onClick = onRequestAudioPermission) {
                     Text(stringResource(R.string.action_grant_permission))
                 }
@@ -1277,24 +958,16 @@ fun LibraryMainScreen(
                         AllSongsList(
                             songs = sortedSongs,
                             likedSongs = likedSongs,
-                            downloadedSongs = if (localEdition) emptyList() else downloadedSongs,
                             recentlyPlayed = recentlyPlayed,
                             playCounts = playCounts,
                             sortOption = sortOption,
                             onSortOptionChange = { themePreferences.setLibrarySortOption(it.name) },
-                            onSongClick = onSongClick,
                             onPlayQueue = onPlayQueue,
                             onShuffleQueue = onShuffleQueue,
-                            onDownloadsClick = onDownloadsClick,
                             onLikedSongsClick = {
                                 onNavigateToPlaylist(PlaylistDisplayItem("Liked Songs", "LM", "You", likedSongs.size, null))
                             },
                             onNavigateToHistory = onNavigateToHistory,
-                            readyOfflineCount = readyOfflineCount,
-                            readyOfflineBytes = readyOfflineBytes,
-                            readyOfflineUnnamed = readyOfflineUnnamed,
-                            readyOfflineHistoryDisabled = readyOfflineHistoryDisabled,
-                            onReadyOfflineClick = onReadyOfflineClick,
                             contentPadding = contentPadding,
                             onSongLongPress = onSongLongPress,
                             listState = allSongsListState,
@@ -1303,45 +976,21 @@ fun LibraryMainScreen(
                     }
                     LibraryTab.Playlists -> {
                         PlaylistsGrid(
-                            playlists = if (localEdition) libraryPlaylists else musicModePlaylists,
-                            localPlaylistIds = localPlaylistIds,
-                            savedPlaylistIds = if (localEdition) emptySet() else savedPlaylistIds,
-                            downloadedOnlyIds = if (localEdition) emptySet() else downloadedOnlyPlaylistIds,
+                            playlists = libraryPlaylists,
                             likedSongs = likedSongs,
                             onPlaylistClick = onNavigateToPlaylist,
-                            onRemoveSavedPlaylist = { playlist ->
-                                viewModel.removeSavedPlaylist(playlist.id)
-                            },
                             onEditPlaylist = { playlist, newName, newDescription ->
-                                if (localPlaylistIds.contains(playlist.id)) {
-                                    viewModel.updateLocalPlaylist(playlist.id, newName, newDescription)
-                                } else {
-                                    viewModel.renameYouTubePlaylist(playlist.id, newName, newDescription)
-                                }
+                                viewModel.updateLocalPlaylist(playlist.id, newName, newDescription)
                             },
                             onDeletePlaylist = { playlist ->
-                                if (localPlaylistIds.contains(playlist.id)) {
-                                    viewModel.deleteLocalPlaylist(playlist.id)
-                                } else {
-                                    viewModel.deleteYouTubePlaylist(playlist.id)
-                                }
+                                viewModel.deleteLocalPlaylist(playlist.id)
                             },
                             onLikedSongsClick = {
                                 onNavigateToPlaylist(PlaylistDisplayItem("Liked Songs", "LM", "You", likedSongs.size, null))
                             },
-                            hiddenPlaylists = if (localEdition) {
-                                hiddenPlaylists.filter { it.playlistId in localPlaylistIds }
-                            } else hiddenPlaylists,
-                            onHidePlaylist = { playlist -> viewModel.hidePlaylist(playlist) },
-                            onUnhidePlaylist = { id -> viewModel.unhidePlaylist(id) },
-                            playlistModes = playlistModes,
-                            onPlaylistModeChange = viewModel::setPlaylistMode,
                             contentPadding = contentPadding,
-                            isLoggedIn = isYouTubeConnected,
-                            importAction = { if (!localEdition) PlaylistImportButton(viewModel) },
+                            importAction = { PlaylistImportButton(viewModel) },
                             onCreatePlaylist = onCreatePlaylist,
-                            fromVideoMode = if (localEdition) emptyList()
-                                else viewModel.videoPlaylistsForMusic.collectAsState().value,
                             sort = LibraryPlaylistSort.from(themePreferences.libraryPlaylistSort.collectAsState().value),
                             onSortChange = { themePreferences.setLibraryPlaylistSort(it.name) },
                             customOrder = themePreferences.libraryPlaylistOrder.collectAsState().value,
@@ -1350,16 +999,8 @@ fun LibraryMainScreen(
                     }
                     LibraryTab.Artists -> {
                         val artistSort by themePreferences.libraryArtistSort.collectAsState()
-                        val tasteContext = LocalContext.current
-                        val tasteStore = remember(tasteContext) {
-                            com.ivor.ivormusic.data.TasteProfileStore(tasteContext)
-                        }
-                        val tasteProfile by tasteStore.profile.collectAsState()
                         ArtistsGrid(
-                            songs = librarySongs,
-                            followed = if (localEdition) tasteProfile.artists.filterNot { it.id.startsWith("UC") }
-                                else tasteProfile.artists,
-                            onFollowedClick = onNavigateToFollowedArtist,
+                            songs = songs,
                             onArtistClick = onNavigateToArtist,
                             contentPadding = contentPadding,
                             sort = LibraryGroupSort.from(artistSort),
@@ -1370,7 +1011,7 @@ fun LibraryMainScreen(
                     LibraryTab.Albums -> {
                         val albumSort by themePreferences.libraryAlbumSort.collectAsState()
                         AlbumsGrid(
-                            songs = librarySongs,
+                            songs = songs,
                             onAlbumClick = onNavigateToAlbum,
                             contentPadding = contentPadding,
                             sort = LibraryGroupSort.from(albumSort),
@@ -1393,24 +1034,15 @@ fun LibraryMainScreen(
 fun AllSongsList(
     songs: List<Song>,
     likedSongs: List<Song>,
-    downloadedSongs: List<Song>,
     recentlyPlayed: List<Song>,
     playCounts: Map<String, Int>,
     sortOption: LibrarySortOption,
     onSortOptionChange: (LibrarySortOption) -> Unit,
-    onSongClick: (Song) -> Unit,
     onPlayQueue: (List<Song>, Song?) -> Unit,
     /** Play a collection with shuffle mode on; see PlayerViewModel.playQueueShuffled. */
     onShuffleQueue: (List<Song>) -> Unit,
-    onDownloadsClick: () -> Unit,
     onLikedSongsClick: () -> Unit,
     onNavigateToHistory: () -> Unit,
-    /** Songs cached in full; the card hides itself when nothing is cached. */
-    readyOfflineCount: Int,
-    readyOfflineBytes: Long,
-    readyOfflineUnnamed: Int,
-    readyOfflineHistoryDisabled: Boolean,
-    onReadyOfflineClick: () -> Unit,
     contentPadding: PaddingValues,
     onSongLongPress: ((Song) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
@@ -1419,7 +1051,6 @@ fun AllSongsList(
     val todayLabel = stringResource(R.string.sc_today)
     val yesterdayLabel = stringResource(R.string.lh_yesterday)
     val likedIds = remember(likedSongs) { likedSongs.map { it.id }.toSet() }
-    val downloadedIds = remember(downloadedSongs) { downloadedSongs.map { it.id }.toSet() }
     OfferSongsForSelection(songs)
 
     LazyColumn(
@@ -1433,9 +1064,6 @@ fun AllSongsList(
         ),
         modifier = Modifier.fillMaxSize()
     ) {
-        // Liked Songs stays the single hero. Downloads, Ready offline and
-        // Listening history collapse into one grouped shortcuts card below it,
-        // so three full-width banners no longer stack before the music starts.
         if (likedSongs.isNotEmpty()) {
             item(key = "liked_hero") {
                 ExpressiveLikedSongsCard(
@@ -1447,13 +1075,6 @@ fun AllSongsList(
 
         item(key = "library_shortcuts") {
             LibraryShortcutsCard(
-                downloadCount = downloadedSongs.size.takeIf { it > 0 },
-                onDownloadsClick = onDownloadsClick,
-                readyOfflineCount = readyOfflineCount,
-                readyOfflineBytes = readyOfflineBytes,
-                readyOfflineUnnamed = readyOfflineUnnamed,
-                readyOfflineHistoryDisabled = readyOfflineHistoryDisabled,
-                onReadyOfflineClick = onReadyOfflineClick,
                 historyPlayCount = playCounts.values.sum(),
                 onHistoryClick = onNavigateToHistory
             )
@@ -1597,8 +1218,7 @@ fun AllSongsList(
                         if (onRequestAudioPermission != null) R.string.permission_required_title
                         else R.string.library_empty_title
                     ),
-                    subtitle = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) ""
-                        else stringResource(R.string.library_empty_subtitle),
+                    subtitle = "",
                     action = if (onRequestAudioPermission != null) {
                         {
                             Button(onClick = onRequestAudioPermission) {
@@ -1626,7 +1246,6 @@ fun AllSongsList(
                     shape = RoundedCornerShape(20.dp),
                     tonalElevation = 2.dp,
                     isLiked = song.id in likedIds,
-                    isDownloaded = song.id in downloadedIds,
                     showDuration = sortLabel == null,
                     trailingLabel = sortLabel,
                     onLongClick = onSongLongPress?.let { press -> { press(song) } },
@@ -1637,105 +1256,27 @@ fun AllSongsList(
     }
 }
 
-/**
- * Downloads, Ready offline and Listening history as one grouped shortcuts card.
- *
- * Liked Songs stays the single hero above this; these three are utilities, not
- * heroes, and each had a full-width 76dp banner in its own container color,
- * which is what stacked into ~370dp of chrome before any music. Grouping them
- * into one [surfaceContainerLow] card with settings-hub rows keeps every
- * destination (including the permanent history entry point) while costing one
- * card slot. The leading icon dots carry the old per-card colors so nothing
- * loses its identity: secondary for downloads, primary for ready-offline,
- * tertiary for history. All colors resolve through ColorScheme; press feedback
- * is a spring scale per DESIGN.md.
- */
 @Composable
 private fun LibraryShortcutsCard(
-    downloadCount: Int?,
-    onDownloadsClick: () -> Unit,
-    readyOfflineCount: Int,
-    readyOfflineBytes: Long,
-    readyOfflineUnnamed: Int,
-    readyOfflineHistoryDisabled: Boolean,
-    onReadyOfflineClick: () -> Unit,
     historyPlayCount: Int,
     onHistoryClick: () -> Unit
 ) {
-    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
-    val showReadyOffline = !localEdition &&
-        (readyOfflineCount > 0 || (readyOfflineHistoryDisabled && readyOfflineUnnamed > 0))
-    val readyOfflineSubtitle = when {
-        readyOfflineCount > 0 -> buildString {
-            append(if (readyOfflineCount == 1) "1 song" else "$readyOfflineCount songs")
-            if (readyOfflineBytes > 0) append(" · ${formatCacheSize(readyOfflineBytes)}")
-        }
-        // Deliberately names the setting rather than saying "unavailable": the
-        // fix is one toggle and the user is the only one who can make it.
-        readyOfflineUnnamed == 1 -> "1 cached song. Turn on listening history to list it"
-        else -> "$readyOfflineUnnamed cached songs. Turn on listening history to list them"
-    }
-    // Not clickable in the explanatory state - there is nothing behind it,
-    // and a row that opens an empty screen is worse than one that does not move.
-    val readyOfflineClickable = readyOfflineCount > 0
-
     // Segmented, like Settings: each shortcut its own container.
     com.ivor.ivormusic.ui.components.SegmentedColumn(
         modifier = Modifier.fillMaxWidth(),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
-        run {
-            // Always listed, even with nothing finished: Downloads is also where
-            // a download in progress is watched and paused, and this row is
-            // now the Library's only way there.
-            if (!localEdition) {
-                LibraryShortcutRow(
-                    icon = Icons.Rounded.DownloadDone,
-                    iconContainerColor = MaterialTheme.colorScheme.secondary,
-                    iconContentColor = MaterialTheme.colorScheme.onSecondary,
-                    title = stringResource(R.string.fab_downloads),
-                    subtitle = if (downloadCount != null) {
-                        "$downloadCount songs available offline"
-                    } else {
-                        stringResource(R.string.library_downloads_none)
-                    },
-                    onClick = onDownloadsClick
-                )
-            }
-            var needsDivider = !localEdition
-            if (showReadyOffline) {
-                if (needsDivider) LibraryShortcutDivider()
-                LibraryShortcutRow(
-                    icon = Icons.Rounded.OfflineBolt,
-                    iconContainerColor = if (readyOfflineClickable) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    },
-                    iconContentColor = if (readyOfflineClickable) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    title = stringResource(R.string.ready_offline),
-                    subtitle = readyOfflineSubtitle,
-                    onClick = if (readyOfflineClickable) onReadyOfflineClick else null
-                )
-                needsDivider = true
-            }
-            if (needsDivider) LibraryShortcutDivider()
-            LibraryShortcutRow(
-                icon = Icons.Rounded.History,
-                iconContainerColor = MaterialTheme.colorScheme.tertiary,
-                iconContentColor = MaterialTheme.colorScheme.onTertiary,
-                title = stringResource(R.string.fab_listening_history),
-                subtitle = when {
-                    historyPlayCount <= 0 -> stringResource(R.string.lib_everything_in_order)
-                    else -> pluralStringResource(R.plurals.n_plays, historyPlayCount, historyPlayCount)
-                },
-                onClick = onHistoryClick
-            )
-        }
+        LibraryShortcutRow(
+            icon = Icons.Rounded.History,
+            iconContainerColor = MaterialTheme.colorScheme.tertiary,
+            iconContentColor = MaterialTheme.colorScheme.onTertiary,
+            title = stringResource(R.string.fab_listening_history),
+            subtitle = when {
+                historyPlayCount <= 0 -> stringResource(R.string.lib_everything_in_order)
+                else -> pluralStringResource(R.plurals.n_plays, historyPlayCount, historyPlayCount)
+            },
+            onClick = onHistoryClick
+        )
     }
 }
 
@@ -1815,24 +1356,6 @@ private fun LibraryShortcutRow(
     }
 }
 
-/** Bytes as MB or GB, matching how the cache size reads in Settings. */
-private fun formatCacheSize(bytes: Long): String {
-    val mb = bytes / (1024.0 * 1024.0)
-    return if (mb >= 1024) String.format("%.1f GB", mb / 1024) else "${mb.toInt()} MB"
-}
-
-@Composable
-private fun LibraryShortcutDivider() {
-    if (com.ivor.ivormusic.ui.components.LocalInSegmentedColumn.current) return
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 4.dp)
-            .height(1.dp)
-            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-    )
-}
-
 @Composable
 private fun RecentSongCard(
     song: Song,
@@ -1851,7 +1374,7 @@ private fun RecentSongCard(
             modifier = Modifier.size(112.dp)
         ) {
             Box(Modifier.fillMaxSize()) {
-                val art = song.albumArtUri ?: song.highResThumbnailUrl ?: song.thumbnailUrl
+                val art = song.albumArtUri
                 if (art != null) {
                     AsyncImage(model = art, contentDescription = song.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 } else {
@@ -1896,39 +1419,15 @@ private fun RecentSongCard(
 @Composable
 fun PlaylistsGrid(
     playlists: List<PlaylistDisplayItem>,
-    localPlaylistIds: Set<String>,
-    /**
-     * Listed only because they are downloaded and the phone is offline: no
-     * Edit, Delete or Remove, since they are neither owned nor saved. No
-     * default, so a new call site has to answer it.
-     */
-    downloadedOnlyIds: Set<String>,
     likedSongs: List<Song>,
     onPlaylistClick: (PlaylistDisplayItem) -> Unit,
     onEditPlaylist: (playlist: PlaylistDisplayItem, newName: String, newDescription: String?) -> Unit,
     onDeletePlaylist: (playlist: PlaylistDisplayItem) -> Unit,
     onLikedSongsClick: () -> Unit,
     contentPadding: PaddingValues,
-    savedPlaylistIds: Set<String> = emptySet(),
-    onRemoveSavedPlaylist: (PlaylistDisplayItem) -> Unit = {},
-    /**
-     * Playlists the user told Koda not to list, and the two ways back. Passed
-     * in rather than read from a repository here so this grid stays a pure
-     * rendering of what it is given, as the rest of its arguments are.
-     */
-    hiddenPlaylists: List<com.ivor.ivormusic.data.HiddenPlaylist> = emptyList(),
-    onHidePlaylist: (PlaylistDisplayItem) -> Unit = {},
-    onUnhidePlaylist: (String) -> Unit = {},
-    /** Playlists kept to one mode, and the way to change that (#357). One call site, wired. */
-    playlistModes: Map<String, PlaylistMode>,
-    onPlaylistModeChange: (String, PlaylistMode?) -> Unit,
-    /** Signed in, so the account's own playlists live on YouTube for real. */
-    isLoggedIn: Boolean = false,
     importAction: @Composable () -> Unit,
     /** The empty state's own way out: it tells the user to make a playlist. */
     onCreatePlaylist: () -> Unit,
-    /** Video mode's device playlists; see HomeViewModel.videoPlaylistsForMusic. */
-    fromVideoMode: List<PlaylistDisplayItem> = emptyList(),
     /** The tab's sort, persisted by the caller. No default: one call site, wired. */
     sort: LibraryPlaylistSort,
     onSortChange: (LibraryPlaylistSort) -> Unit,
@@ -1936,7 +1435,6 @@ fun PlaylistsGrid(
     customOrder: List<String>,
     onCustomOrderChange: (List<String>) -> Unit
 ) {
-    var showHiddenSheet by remember { mutableStateOf(false) }
     var showArrangeSheet by remember { mutableStateOf(false) }
     val sortedPlaylists = remember(playlists, sort, customOrder) { sort.apply(playlists, customOrder) }
 
@@ -1963,10 +1461,6 @@ fun PlaylistsGrid(
             )
         }
 
-        // The header stands whenever there is either a playlist or something
-        // hidden, because the hidden count is the only route back and a
-        // library whose every playlist is hidden is exactly when it is needed.
-        run {
             item(key = "playlists_header", span = { GridItemSpan(maxLineSpan) }) {
                 Row(
                     modifier = Modifier
@@ -1985,7 +1479,7 @@ fun PlaylistsGrid(
                     importAction()
                     if (playlists.size > 1) {
                         LibrarySortButton(
-                            options = LibraryPlaylistSort.entries,
+                            options = LibraryPlaylistSort.entries - LibraryPlaylistSort.Creator,
                             selected = sort,
                             label = { it.label },
                             icon = { it.icon },
@@ -2003,25 +1497,8 @@ fun PlaylistsGrid(
                             }
                         )
                     }
-                    if (hiddenPlaylists.isNotEmpty()) {
-                        TextButton(onClick = { showHiddenSheet = true }) {
-                            Icon(
-                                Icons.Rounded.VisibilityOff,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                stringResource(
-                                    R.string.lib_hidden_count,
-                                    hiddenPlaylists.size
-                                )
-                            )
-                        }
-                    }
                 }
             }
-        }
         if (playlists.isEmpty()) {
             item(key = "playlists_empty", span = { GridItemSpan(maxLineSpan) }) {
                 EmptyLibraryState(
@@ -2040,81 +1517,20 @@ fun PlaylistsGrid(
         }
 
         items(sortedPlaylists) { playlist ->
-            val isLocalPlaylist = localPlaylistIds.contains(playlist.id)
-            // Kept, not owned: renaming or deleting one would be a write
-            // against somebody else's playlist, so it gets "Remove from
-            // library" in place of Edit/Delete.
-            val isSavedPlaylist = savedPlaylistIds.contains(playlist.id)
-            // YouTube playlists are editable through InnerTube; the synthesized
-            // Supermix ("RTM") and Your Likes ("LM") entries are not real playlists
-            val isYouTubeEditable = !isLocalPlaylist && !isSavedPlaylist &&
-                playlist.id !in downloadedOnlyIds &&
-                playlist.id != "RTM" && playlist.id != "LM"
             ExpressivePlaylistCard(
                 name = playlist.name ?: stringResource(R.string.untitled_song),
                 count = playlist.itemCount,
-                // A saved playlist's author is the thing that tells it apart
-                // from the user's own at a glance, so it wins the subtitle.
-                subtitle = when {
-                    isSavedPlaylist || playlist.itemCount < 0 ->
-                        playlist.displaySubtitle().ifBlank { stringResource(R.string.label_playlist) }
-                    else -> null
-                },
                 thumbnailUrl = playlist.thumbnailUrl,
                 description = playlist.description,
-                isEditable = isLocalPlaylist || isYouTubeEditable,
-                isSaved = isSavedPlaylist,
-                affectsYouTubeAccount = isYouTubeEditable && isLoggedIn,
+                isEditable = true,
                 onEditConfirmed = { name, description -> onEditPlaylist(playlist, name, description) },
                 onDeleteConfirmed = { onDeletePlaylist(playlist) },
-                onRemoveSaved = { onRemoveSavedPlaylist(playlist) },
-                onHide = { onHidePlaylist(playlist) },
-                modeAction = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) null else {
-                    PlaylistModeAction(playlistModes[playlist.id], PlaylistMode.MUSIC) { mode ->
-                        onPlaylistModeChange(playlist.id, mode)
-                    }
-                },
                 selected = LocalLibraryOpenItem.current?.playlistId == playlist.id,
                 onClick = { onPlaylistClick(playlist) }
             )
         }
-
-        // Video mode's own device playlists, playable here as songs. Read-only
-        // in this mode (no edit menu): they are edited where they live.
-        if (fromVideoMode.isNotEmpty()) {
-            item(key = "from_video_header", span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    text = stringResource(R.string.lib_from_video_mode),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-            items(fromVideoMode, key = { "from_video_${it.id}" }) { playlist ->
-                ExpressivePlaylistCard(
-                    name = playlist.name ?: stringResource(R.string.untitled_song),
-                    count = playlist.itemCount,
-                    subtitle = playlist.displaySubtitle(),
-                    thumbnailUrl = playlist.thumbnailUrl,
-                    onHide = { onHidePlaylist(playlist) },
-                    modeAction = PlaylistModeAction(playlistModes[playlist.id], PlaylistMode.MUSIC) { mode ->
-                        onPlaylistModeChange(playlist.id, mode)
-                    },
-                    selected = LocalLibraryOpenItem.current?.playlistId == playlist.id,
-                    onClick = { onPlaylistClick(playlist) }
-                )
-            }
-        }
     }
 
-    if (showHiddenSheet) {
-        HiddenPlaylistsSheet(
-            hidden = hiddenPlaylists,
-            onUnhide = onUnhidePlaylist,
-            onDismiss = { showHiddenSheet = false }
-        )
-    }
 
     if (showArrangeSheet) {
         ArrangePlaylistsSheet(
@@ -2208,13 +1624,7 @@ private fun ArrangePlaylistsSheet(
                                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                                 contentAlignment = Alignment.Center
                             ) {
-                                val density = LocalDensity.current
-                                val thumbnail = remember(playlist.thumbnailUrl, density) {
-                                    com.ivor.ivormusic.data.googleImageAtSize(
-                                        playlist.thumbnailUrl,
-                                        with(density) { 44.dp.roundToPx() }
-                                    )
-                                }
+                                val thumbnail = playlist.thumbnailUrl
                                 if (thumbnail != null) {
                                     AsyncImage(
                                         model = thumbnail,
@@ -2253,131 +1663,6 @@ private fun ArrangePlaylistsSheet(
         }
     }
 }
-
-/**
- * What has been hidden, and the way back.
- *
- * This screen is the whole reason hiding is safe to offer. Without it a
- * mis-tap weeks ago is an invisible hole in the library that the user has no
- * way to explain or repair - the same reason `NotInterestedScreen` exists for
- * blocked channels. The entry point is a count beside the section header,
- * shown only when there is something to show, so it costs nothing until it
- * matters.
- *
- * Un-hiding is immediate and needs no confirmation: nothing is destroyed in
- * either direction, and the playlist reappears in the grid behind this sheet
- * on the next frame.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HiddenPlaylistsSheet(
-    hidden: List<com.ivor.ivormusic.data.HiddenPlaylist>,
-    onUnhide: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    AdaptiveModalSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = MaterialTheme.colorScheme.onSurface
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 16.dp)
-        ) {
-            Text(
-                text = stringResource(R.string.lib_hidden_playlists),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = stringResource(R.string.lib_hidden_explainer),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(12.dp))
-
-            // A LazyColumn, and weighted rather than wrapped: someone can hide
-            // a great many playlists, and a Column of them would run off the
-            // bottom of the sheet with nothing to scroll.
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(hidden, key = { it.playlistId }) { entry ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (!entry.thumbnailUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = entry.thumbnailUrl,
-                                    contentDescription = null,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop
-                                )
-                            } else {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.PlaylistPlay,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = entry.name.ifBlank {
-                                    stringResource(R.string.label_playlist)
-                                },
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            entry.uploaderName.takeIf { it.isNotBlank() }?.let { by ->
-                                Text(
-                                    text = by,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        TextButton(onClick = { onUnhide(entry.playlistId) }) {
-                            Text(stringResource(R.string.lib_unhide))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 fun ArtistsGrid(
     songs: List<Song>,
@@ -2385,10 +1670,7 @@ fun ArtistsGrid(
     contentPadding: PaddingValues,
     sort: LibraryGroupSort = LibraryGroupSort.Name,
     onSortChange: (LibraryGroupSort) -> Unit = {},
-    playCounts: Map<String, Int> = emptyMap(),
-    /** Artists followed on this device, shown above the ones the library's songs name. */
-    followed: List<com.ivor.ivormusic.data.TasteArtist> = emptyList(),
-    onFollowedClick: (com.ivor.ivormusic.data.TasteArtist) -> Unit = {}
+    playCounts: Map<String, Int> = emptyMap()
 ) {
     val artists = remember(songs, sort, playCounts) {
         sort.apply(
@@ -2396,7 +1678,7 @@ fun ArtistsGrid(
         ) { song -> playCounts[song.id] ?: 0 }
     }
 
-    if (artists.isEmpty() && followed.isEmpty()) {
+    if (artists.isEmpty()) {
         EmptyLibraryState(
             icon = Icons.Rounded.Person,
             title = stringResource(R.string.no_artists_yet),
@@ -2417,70 +1699,7 @@ fun ArtistsGrid(
         verticalArrangement = Arrangement.spacedBy(24.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        // Following first: these are the artists the user chose by name,
-        // where the list below is whoever their songs happen to credit. An
-        // artist can be in both, and is: one says "I follow them", the other
-        // "I have their songs".
-        if (followed.isNotEmpty()) {
-            item(key = "followed_header", span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    text = stringResource(R.string.lib_following_header),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                )
-            }
-            items(followed, key = { "followed_" + it.key }) { artist ->
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable { onFollowedClick(artist) }
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        modifier = Modifier.size(140.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shadowElevation = 6.dp,
-                        border = libraryOpenBorder(LocalLibraryOpenItem.current?.artistName == artist.name)
-                    ) {
-                        if (!artist.thumbnailUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = artist.thumbnailUrl,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.Person,
-                                    null,
-                                    modifier = Modifier.size(48.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        artist.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        stringResource(R.string.artist_following),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-        }
-        if (artists.isNotEmpty()) item(key = "artists_sort", span = { GridItemSpan(maxLineSpan) }) {
+        item(key = "artists_sort", span = { GridItemSpan(maxLineSpan) }) {
             GroupSortHeader(
                 countLabel = pluralStringResource(R.plurals.lib_artist_count, artists.size, artists.size),
                 sort = sort,
@@ -2501,8 +1720,7 @@ fun ArtistsGrid(
                      shadowElevation = 6.dp,
                      border = libraryOpenBorder(LocalLibraryOpenItem.current?.artistName == artist)
                  ) {
-                     val art = artistSongs.firstOrNull { it.albumArtUri != null }?.albumArtUri
-                         ?: artistSongs.firstOrNull { it.thumbnailUrl != null }?.thumbnailUrl
+                     val art = artistSongs.firstNotNullOfOrNull { it.albumArtUri }
                      if (art != null) {
                          AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Crop)
                      } else {
@@ -2569,8 +1787,7 @@ fun AlbumsGrid(
             )
         }
         items(albums, key = { (name, _) -> name }) { (album, albumSongs) ->
-            val art = albumSongs.firstOrNull { it.albumArtUri != null }?.albumArtUri?.toString()
-                ?: albumSongs.firstOrNull { it.thumbnailUrl != null }?.thumbnailUrl
+            val art = albumSongs.firstNotNullOfOrNull { it.albumArtUri?.toString() }
             ExpressivePlaylistCard(
                 name = album,
                 count = albumSongs.size,
@@ -2672,23 +1889,8 @@ fun ExpressivePlaylistCard(
     description: String? = null,
     isLiked: Boolean = false,
     isEditable: Boolean = false,
-    isSaved: Boolean = false,
-    /**
-     * Deleting this card destroys a playlist on the signed-in YouTube account,
-     * not just on the device. Signed out, or for a local playlist, it is false
-     * and the confirmation says nothing about YouTube.
-     */
-    affectsYouTubeAccount: Boolean = false,
-    /**
-     * Stop listing this playlist in Koda. Null where hiding makes no sense;
-     * non-null it is offered on every card, editable or not.
-     */
-    onHide: (() -> Unit)? = null,
-    /** Keep this playlist to one mode (#357); null where the card offers no such choice. */
-    modeAction: PlaylistModeAction? = null,
     onEditConfirmed: (String, String?) -> Unit = { _, _ -> },
     onDeleteConfirmed: () -> Unit = {},
-    onRemoveSaved: () -> Unit = {},
     /** Open in the detail pane beside the Library list; see [LocalLibraryOpenItem]. */
     selected: Boolean = false,
     onClick: () -> Unit
@@ -2751,27 +1953,6 @@ fun ExpressivePlaylistCard(
                     }
                 }
             }
-            // Saved marker, opposite corner to the track count. A saved
-            // playlist otherwise looks exactly like one the user made, and the
-            // actions behind it are not the same.
-            if (isSaved) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                ) {
-                    Icon(
-                        Icons.Rounded.Bookmark,
-                        contentDescription = stringResource(R.string.cd_save_to_library),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier
-                            .padding(6.dp)
-                            .size(16.dp)
-                    )
-                }
-            }
             // Track-count chip floating on the artwork
             if (count > 0) {
                 Surface(
@@ -2818,47 +1999,12 @@ fun ExpressivePlaylistCard(
                     maxLines = 1
                 )
             }
-            if (isEditable || isSaved || onHide != null || modeAction != null) {
+            if (isEditable) {
                 Box {
                     IconButton(onClick = { showMenu = true }) {
                         Icon(Icons.Rounded.MoreVert, contentDescription = "Playlist options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                        // Hiding is offered on every card, including the ones
-                        // with nothing else in this menu: the synthesized
-                        // Supermix and Your Likes entries cannot be renamed,
-                        // deleted or unsaved, and they are exactly the rows
-                        // people want out of the way.
-                        onHide?.let { hide ->
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.lib_hide_playlist)) },
-                                onClick = {
-                                    showMenu = false
-                                    hide()
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.VisibilityOff, contentDescription = null)
-                                }
-                            )
-                        }
-                        modeAction?.let { action ->
-                            PlaylistModeMenuItem(action, onDone = { showMenu = false })
-                        }
-                        if (isSaved) {
-                            // Removing the reference, not the playlist: no
-                            // confirmation dialog, because nothing is destroyed
-                            // and saving it again is one tap on its page.
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.cd_remove_from_library)) },
-                                onClick = {
-                                    showMenu = false
-                                    onRemoveSaved()
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.BookmarkRemove, contentDescription = null)
-                                }
-                            )
-                        } else if (isEditable) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.action_edit)) },
                                 onClick = {
@@ -2875,7 +2021,6 @@ fun ExpressivePlaylistCard(
                                 },
                                 leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null) }
                             )
-                        }
                     }
                 }
             }
@@ -2899,12 +2044,7 @@ fun ExpressivePlaylistCard(
             title = { Text(stringResource(R.string.delete_playlist_q)) },
             text = {
                 Text(
-                    if (affectsYouTubeAccount) {
-                        "This will permanently remove \"$name\" from your YouTube account. " +
-                            stringResource(R.string.lib_delete_body)
-                    } else {
-                        "This will permanently remove \"$name\"."
-                    }
+                    "This will permanently remove \"$name\"."
                 )
             },
             confirmButton = {
@@ -2990,7 +2130,6 @@ fun SongListItem(
     shadowElevation: Dp = 0.dp,
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(0.dp),
     isLiked: Boolean = false,
-    isDownloaded: Boolean = false,
     showDuration: Boolean = false,
     /** Short metric shown where the duration normally sits (e.g. "12 plays"). */
     trailingLabel: String? = null,
@@ -3027,8 +2166,8 @@ fun SongListItem(
                     modifier = Modifier.size(48.dp)
                 ) {
                     Box {
-                        if (song.albumArtUri != null || song.thumbnailUrl != null)
-                            AsyncImage(model = song.highResThumbnailUrl ?: song.albumArtUri ?: song.thumbnailUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        if (song.albumArtUri != null)
+                            AsyncImage(model = song.albumArtUri, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         else
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) { Icon(Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
                         com.ivor.ivormusic.ui.components.NowPlayingMark(song.id, Modifier.matchParentSize())
@@ -3036,20 +2175,12 @@ fun SongListItem(
                     }
                 }
             },
-            trailingContent = trailingContent ?: if (isLiked || isDownloaded || showDuration || trailingLabel != null) {
+            trailingContent = trailingContent ?: if (isLiked || showDuration || trailingLabel != null) {
                 {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (isDownloaded) {
-                            Icon(
-                                Icons.Rounded.DownloadDone,
-                                contentDescription = stringResource(R.string.song_options_downloaded),
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
                         if (isLiked) {
                             Icon(
                                 Icons.Rounded.Favorite,
@@ -3493,9 +2624,9 @@ private fun PlaylistTrackRow(
                 modifier = Modifier.size(48.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    if (song.albumArtUri != null || song.thumbnailUrl != null) {
+                    if (song.albumArtUri != null) {
                         AsyncImage(
-                            model = song.highResThumbnailUrl ?: song.albumArtUri ?: song.thumbnailUrl,
+                            model = song.albumArtUri,
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -3782,124 +2913,49 @@ fun PlaylistDetailScreen(
      * the current song, false appends at the end.
      */
     onEnqueueSong: ((Song, Boolean) -> Unit)? = null,
-    /**
-     * Shown when the fetch comes back empty: what the Library already holds of
-     * this playlist or release, so an album opened offline still lists the
-     * songs that are here rather than a load failure. Empty for most callers,
-     * which is a safe default - it only ever stands in for nothing.
-     */
-    fallbackSongs: List<Song> = emptyList(),
-    /**
-     * Open the "add from your playlists" flow for this playlist. Only offered
-     * on local playlists, which are the ones whose track list this app owns.
-     * Deliberately no default: a null default is the half-wired-feature trap,
-     * so every caller states whether its surface can host the flow.
-     */
-    onAddSongsRequest: (() -> Unit)?,
-    /**
-     * Open the add-songs screen (recents, likes, a YouTube Music search) for
-     * this playlist: the plus in the app bar. Offered wherever tracks can be
-     * added, a device playlist or one on the account. No default, for the
-     * same reason as [onAddSongsRequest].
-     */
+    /** Open the add-songs screen for a device playlist. */
     onSearchSongsRequest: (() -> Unit)?
 ) {
     val userPlaylists by viewModel.userPlaylists.collectAsState()
     val localPlaylistIds by viewModel.localPlaylistIds.collectAsState()
-    val savedPlaylistIds by viewModel.savedPlaylistIds.collectAsState()
-    val resolvedPlaylist = remember(playlist, userPlaylists) {
-        userPlaylists.firstOrNull { it.id == playlist.id } ?: playlist
+    val resolvedPlaylist = remember(playlist, userPlaylists, isAlbum) {
+        if (isAlbum) playlist else userPlaylists.firstOrNull { it.id == playlist.id } ?: playlist
     }
     val isLocalPlaylist = remember(playlist.id, localPlaylistIds, isAlbum) {
         !isAlbum && localPlaylistIds.contains(playlist.id)
     }
-    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
-    val isSavedPlaylist = !localEdition && savedPlaylistIds.contains(playlist.id)
-    // A video-mode device playlist opened from the music Library's "From video
-    // mode" section: a device list with nothing on YouTube behind it, so it is
-    // neither savable nor a YouTube playlist, and it is edited in video mode.
-    val isVideoModePlaylist = com.ivor.ivormusic.data.LocalVideoPlaylistsRepository.isLocal(playlist.id)
-    /**
-     * Whether this page can be kept.
-     *
-     * Anything already in the library that is not a saved reference is the
-     * user's own - local or on their account - and saving it would be a second
-     * copy of something they already have. The synthesized feeds have no
-     * playlist behind them to keep at all.
-     */
-    val canSavePlaylist = remember(playlist.id, userPlaylists, isLocalPlaylist, isSavedPlaylist) {
-        !localEdition && !isLocalPlaylist && !isVideoModePlaylist &&
-            playlist.id !in NON_SAVABLE_PLAYLIST_IDS &&
-            (isSavedPlaylist || userPlaylists.none { it.id == playlist.id })
-    }
-    // YouTube playlists can be edited through InnerTube. "LM" (Your Likes) only
-    // supports song removal (= removing the like), not rename/delete, and the
-    // synthesized Supermix ("RTM") and radio mixes are not editable at all.
-    val isYouTubePlaylist = !localEdition && !isAlbum && !isLocalPlaylist && !isVideoModePlaylist
-    // Whether the library actually holds this playlist. A "PL" prefix says an
-    // id is a real YouTube playlist, not that it is yours: every editing
-    // affordance below is a write, and this page is reached from search and
-    // from a shared link as well as from the Library, so without this a
-    // playlist somebody else owns offered rename, delete and track editing -
-    // all of which fail at the endpoint, after the UI has already moved. Being
-    // absent from the library is only ever grounds for offering less, so the
-    // moment before the list loads costs a hidden button, not a failed write.
-    val isInLibrary = userPlaylists.any { it.id == playlist.id }
-    val canEditYouTubeSongs = isYouTubePlaylist && !isSavedPlaylist &&
-        (playlist.id == "LM" || (isInLibrary && playlist.id.startsWith("PL")))
-    // A saved playlist starts with "PL" like any other, but it belongs to
-    // whoever made it: rename and delete would be writes the account has no
-    // rights to, and offering them is the UI promising something it cannot do.
-    val canRenameDeleteYouTube = isYouTubePlaylist && isInLibrary &&
-        playlist.id.startsWith("PL") && !isSavedPlaylist
-    // Real "PL" playlists can be reordered remotely via edit_playlist moves;
-    // "LM" (Your Likes) only supports removal.
-    val canReorderRemote = isYouTubePlaylist && isInLibrary && playlist.id.startsWith("PL")
-    val canEditSongs = isLocalPlaylist || canEditYouTubeSongs
 
+    val shareContext = LocalContext.current
+    val likedSongs by viewModel.likedSongs.collectAsState()
+    val playlistRepository = remember(shareContext) { PlaylistRepository(shareContext.applicationContext) }
     val trackKeyPrefix = "playlist_${resolvedPlaylist.id}"
-    var songRows by remember(resolvedPlaylist.id) {
-        val initialSongs = preloadedSongs
-            ?.let { if (isAlbum) it.sortedInAlbumOrder() else it }
-            .orEmpty()
+    var songRows by remember(resolvedPlaylist.id, preloadedSongs, isAlbum) {
+        val initialSongs = when {
+            preloadedSongs != null -> if (isAlbum) preloadedSongs.sortedInAlbumOrder() else preloadedSongs
+            resolvedPlaylist.id == "LM" -> likedSongs
+            // Edits write the stored rows, including tracks absent from the current scan.
+            else -> playlistRepository.userPlaylists.value.firstOrNull { it.id == resolvedPlaylist.id }?.songs.orEmpty()
+        }
         mutableStateOf(playlistSongRows(initialSongs, trackKeyPrefix))
     }
     val deviceSongs by viewModel.songs.collectAsState()
     val visibleRows = remember(songRows, deviceSongs) {
-        if (localEdition) {
-            val deviceById = deviceSongs.associateBy { it.id }
-            songRows.mapNotNull { row ->
-                if (row.song.source != SongSource.LOCAL) null
-                else deviceById[row.song.id]?.let { song -> row.copy(song = song) }
-            }
-        } else songRows
+        visiblePlaylistRows(songRows, deviceSongs)
     }
     val songs = remember(visibleRows) { visibleRows.map { it.song } }
-    val isFetching = remember { mutableStateOf(preloadedSongs == null || (!localEdition && songs.isEmpty())) }
-    var loadAttempted by remember { mutableStateOf(preloadedSongs != null) }
     var showEditDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
-    var songPendingRemoval by remember { mutableStateOf<Song?>(null) }
     var showOverflow by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var isReorderMode by remember { mutableStateOf(false) }
     var descriptionExpanded by remember { mutableStateOf(false) }
     var reorderDirty by remember { mutableStateOf(false) }
-    // Fetched lazily the first time edit mode opens. The ids are attached to
-    // PlaylistSongRow occurrences rather than keyed by videoId, because a
-    // playlist may legitimately contain the same video twice.
-    var remoteRowIdsLoaded by remember { mutableStateOf(false) }
-
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val haptics = com.ivor.ivormusic.util.rememberKodaHaptics()
     val focusManager = LocalFocusManager.current
     val snackbarHostState = remember { SnackbarHostState() }
-    val isYouTubeConnected by viewModel.isYouTubeConnected.collectAsState()
-    var isUploading by remember(playlist.id) { mutableStateOf(false) }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-
-    val shareContext = LocalContext.current
 
     // Swipe actions, read live so a settings change reaches rows that are
     // already on screen - no DI here, one instance per screen.
@@ -3913,8 +2969,6 @@ fun PlaylistDetailScreen(
     var isSearchActive by remember { mutableStateOf(false) }
     val searchFocus = remember { FocusRequester() }
 
-    // Cover art. Only a playlist the user made has artwork of its own to
-    // replace - a YouTube playlist's cover belongs to whoever published it.
     val hasCustomCover = resolvedPlaylist.thumbnailUrl?.contains("/custom_") == true
     val coverPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -3939,16 +2993,14 @@ fun PlaylistDetailScreen(
         ActivityResultContracts.CreateDocument("audio/x-mpegurl")
     ) { uri ->
         if (uri != null) scope.launch {
-            val exportSongs = if (localEdition) songs else songRows.map { it.song }
-            exportDone(viewModel.exportPlaylist(exportSongs, uri))
+            exportDone(viewModel.exportPlaylist(songs, uri))
         }
     }
     val exportCsvLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
         if (uri != null) scope.launch {
-            val exportSongs = if (localEdition) songs else songRows.map { it.song }
-            exportDone(viewModel.exportPlaylist(exportSongs, uri, csv = true))
+            exportDone(viewModel.exportPlaylist(songs, uri, csv = true))
         }
     }
     var showExportSheet by remember { mutableStateOf(false) }
@@ -3968,7 +3020,6 @@ fun PlaylistDetailScreen(
     // reorder maths can read real offsets and sizes out of the layout.
     var draggingKey by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var dragStartIndex by remember { mutableIntStateOf(-1) }
 
     // The track sort: a view over songRows, never a write to the playlist,
     // remembered per playlist. An album keeps its track order - sorting a
@@ -4015,40 +3066,9 @@ fun PlaylistDetailScreen(
         }
     }
 
-    val likedSongs by viewModel.likedSongs.collectAsState()
-    LaunchedEffect(resolvedPlaylist.id, if (localEdition && resolvedPlaylist.id == "LM") likedSongs else Unit) {
-        if (preloadedSongs == null) {
-            isFetching.value = true
-            // Fetched as served, album or not: YouTube already lists an album
-            // in its own order, and re-sorting by its per-disc index (no disc
-            // number comes with it) would interleave the discs of a double album.
-            songRows = playlistSongRows(
-                viewModel.fetchPlaylistSongs(resolvedPlaylist.id).ifEmpty { fallbackSongs },
-                trackKeyPrefix
-            )
-            isFetching.value = false
-            loadAttempted = true
-        }
-    }
-
-    LaunchedEffect(resolvedPlaylist.id, isLocalPlaylist, isFetching.value) {
-        if (localEdition || !isLocalPlaylist || isFetching.value) return@LaunchedEffect
-        val found = viewModel.backfillLocalPlaylistDurations(resolvedPlaylist.id, songRows.map { it.song })
-        if (found.isNotEmpty()) {
-            songRows = songRows.map { row ->
-                found[row.song.id]?.takeIf { row.song.duration <= 0 }
-                    ?.let { row.copy(song = row.song.copy(duration = it)) } ?: row
-            }
-        }
-    }
-
-    LaunchedEffect(isReorderMode) {
-        if (isReorderMode && canReorderRemote && !remoteRowIdsLoaded) {
-            val setVideoIds = viewModel.fetchYouTubePlaylistSetVideoIds(resolvedPlaylist.id)
-            songRows = attachPlaylistSetVideoIds(songRows, setVideoIds)
-            // A failed/empty fetch may be retried the next time edit mode is
-            // opened; a successful mapping is stable for this screen session.
-            remoteRowIdsLoaded = setVideoIds.isNotEmpty()
+    if (resolvedPlaylist.id == "LM" && preloadedSongs == null) {
+        LaunchedEffect(likedSongs) {
+            songRows = playlistSongRows(likedSongs, trackKeyPrefix)
         }
     }
 
@@ -4088,56 +3108,17 @@ fun PlaylistDetailScreen(
         }
     }
 
-    // Shared end-of-drag handler: local playlists persist the whole new order,
-    // YouTube playlists send one edit_playlist move for the dragged row (and
-    // resync from the server if the row is not addressable or the move fails).
-    val finishReorderDrag: () -> Unit = finish@{
+    val finishReorderDrag: () -> Unit = {
         val movedKey = draggingKey
-        val startIndex = dragStartIndex
         draggingKey = null
         dragOffsetY = 0f
-        dragStartIndex = -1
         if (movedKey != null) haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-        if (isLocalPlaylist) {
-            commitLocalOrder()
-            return@finish
-        }
-        if (movedKey == null || startIndex < 0) return@finish
-        val newIndex = songRows.indexOfFirst { it.key == movedKey }
-        if (newIndex < 0 || newIndex == startIndex) return@finish
-        val movedSetId = songRows[newIndex].setVideoId
-        val successor = songRows.getOrNull(newIndex + 1)
-        val successorSetId = successor?.setVideoId
-        if (movedSetId == null || (successor != null && successorSetId == null)) {
-            // Row beyond the first browse page - no setVideoId to move it by,
-            // so restore the server's order instead of guessing.
-            scope.launch {
-                songRows = playlistSongRows(
-                    viewModel.fetchPlaylistSongs(resolvedPlaylist.id),
-                    trackKeyPrefix
-                )
-                remoteRowIdsLoaded = false
-            }
-        } else {
-            scope.launch {
-                val ok = viewModel.moveSongInYouTubePlaylist(
-                    resolvedPlaylist.id, movedSetId, successorSetId
-                )
-                if (!ok) {
-                    songRows = playlistSongRows(
-                        viewModel.fetchPlaylistSongs(resolvedPlaylist.id),
-                        trackKeyPrefix
-                    )
-                    remoteRowIdsLoaded = false
-                }
-            }
-        }
+        commitLocalOrder()
     }
 
     val beginDrag: (PlaylistSongRow) -> Unit = { row ->
         draggingKey = row.key
         dragOffsetY = 0f
-        dragStartIndex = songRows.indexOfFirst { it.key == row.key }
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
     }
 
@@ -4232,32 +3213,24 @@ fun PlaylistDetailScreen(
         val song = row.song
         val previous = songRows
         songRows = songRows.filterNot { it.key == row.key }
-        if (isLocalPlaylist) {
-            viewModel.replaceLocalPlaylistSongs(
-                resolvedPlaylist.id,
-                songRows.map { it.song }
+        viewModel.replaceLocalPlaylistSongs(
+            resolvedPlaylist.id,
+            songRows.map { it.song }
+        )
+        reorderDirty = false
+        scope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message = "Removed ${song.title}",
+                actionLabel = shareContext.getString(R.string.undo),
+                duration = SnackbarDuration.Short
             )
-            reorderDirty = false
-            scope.launch {
-                val result = snackbarHostState.showSnackbar(
-                    message = "Removed ${song.title}",
-                    actionLabel = shareContext.getString(R.string.undo),
-                    duration = SnackbarDuration.Short
+            if (result == SnackbarResult.ActionPerformed) {
+                songRows = previous
+                viewModel.replaceLocalPlaylistSongs(
+                    resolvedPlaylist.id,
+                    previous.map { it.song }
                 )
-                if (result == SnackbarResult.ActionPerformed) {
-                    songRows = previous
-                    viewModel.replaceLocalPlaylistSongs(
-                        resolvedPlaylist.id,
-                        previous.map { it.song }
-                    )
-                }
             }
-        } else {
-            // Remote removal is not locally reversible (a re-add would land at
-            // the end of the playlist) and it is a write against the signed-in
-            // YouTube account - for "LM" it removes the like outright - so it
-            // is confirmed rather than offered with an undo.
-            songPendingRemoval = song
         }
     }
 
@@ -4269,8 +3242,9 @@ fun PlaylistDetailScreen(
         remove = if (isLocalPlaylist && !isReorderMode) {
             { picked ->
                 val ids = picked.mapTo(HashSet()) { it.id }
+                val keys = visibleRows.filter { it.song.id in ids }.mapTo(HashSet()) { it.key }
                 val previous = songRows
-                songRows = songRows.filterNot { it.song.id in ids }
+                songRows = songRows.filterNot { it.key in keys }
                 if (songRows.size != previous.size) {
                     viewModel.replaceLocalPlaylistSongs(resolvedPlaylist.id, songRows.map { it.song })
                     reorderDirty = false
@@ -4294,18 +3268,14 @@ fun PlaylistDetailScreen(
 
     // A swipe direction names its action in settings. Remove only arms where
     // this page can actually remove, queue only where someone above handed a
-    // queue over, options only where a sheet exists to open. A YouTube list
-    // that is not yours cannot be edited from here at all, so only the two
-    // actions that leave the playlist alone arm there: play it, or queue
-    // from it.
-    val queueOnly = isYouTubePlaylist && !canEditSongs
+    // queue over, options only where a sheet exists to open.
     val resolveSwipeSetting: (String) -> String? = { setting ->
         when {
             setting == ThemePreferences.PLAYLIST_SWIPE_ACTION_OFF -> null
-            setting == ThemePreferences.PLAYLIST_SWIPE_ACTION_REMOVE && !canEditSongs -> null
+            setting == ThemePreferences.PLAYLIST_SWIPE_ACTION_REMOVE && !isLocalPlaylist -> null
             setting == ThemePreferences.PLAYLIST_SWIPE_ACTION_QUEUE && onEnqueueSong == null -> null
             setting == ThemePreferences.PLAYLIST_SWIPE_ACTION_OPTIONS &&
-                (queueOnly || onSongLongPress == null) -> null
+                onSongLongPress == null -> null
             setting != ThemePreferences.PLAYLIST_SWIPE_ACTION_PLAY &&
                 setting != ThemePreferences.PLAYLIST_SWIPE_ACTION_QUEUE &&
                 setting != ThemePreferences.PLAYLIST_SWIPE_ACTION_REMOVE &&
@@ -4362,11 +3332,7 @@ fun PlaylistDetailScreen(
                             }
                         },
                         actions = {
-                            // Your Likes takes removals only: a song joins it
-                            // by being liked, not by being added.
-                            if (onSearchSongsRequest != null && !isSearchActive &&
-                                (isLocalPlaylist || canReorderRemote)
-                            ) {
+                            if (onSearchSongsRequest != null && !isSearchActive && isLocalPlaylist) {
                                 IconButton(onClick = {
                                     if (isReorderMode) exitReorderMode()
                                     onSearchSongsRequest()
@@ -4390,21 +3356,8 @@ fun PlaylistDetailScreen(
                             // Page-level actions live behind one overflow so the
                             // bar keeps to the 1-2 visible actions M3E asks for,
                             // and Delete is not a peer of Rename on the page.
-                            val hasRename = isLocalPlaylist || canRenameDeleteYouTube
-                            val hasShare = !localEdition && !isLocalPlaylist && !isVideoModePlaylist &&
-                                resolvedPlaylist.id !in NON_SHAREABLE_PLAYLIST_IDS
-                            // Anything that is not already the user's own local
-                            // playlist can be copied into one, once its tracks
-                            // are on screen - an album and a generated mix
-                            // included, since a snapshot of either is a
-                            // perfectly good starting point for a playlist of
-                            // your own. There is nothing to copy before the
-                            // list loads, so the row waits for it rather than
-                            // creating an empty playlist.
                             val canCopyToLocal = !isLocalPlaylist && songs.isNotEmpty()
-                            val radioSeed = if (localEdition) null
-                                else songs.firstOrNull { it.source == SongSource.YOUTUBE }
-                            if (hasRename || hasShare || canCopyToLocal || radioSeed != null) {
+                            if (isLocalPlaylist || songs.isNotEmpty()) {
                                 Box {
                                     IconButton(onClick = { showOverflow = true }) {
                                         Icon(Icons.Rounded.MoreVert, "More options")
@@ -4427,22 +3380,7 @@ fun PlaylistDetailScreen(
                                         expanded = showOverflow,
                                         onDismissRequest = { showOverflow = false }
                                     ) {
-                                        if (radioSeed != null) {
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.ar_start_radio)) },
-                                                leadingIcon = { Icon(Icons.Rounded.Radio, null) },
-                                                onClick = {
-                                                    showOverflow = false
-                                                    scope.launch {
-                                                        val radio = viewModel.getRadioSongs(radioSeed.id)
-                                                        if (radio.isNotEmpty()) {
-                                                            onPlayQueue(listOf(radioSeed) + radio, radioSeed)
-                                                        }
-                                                    }
-                                                },
-                                            )
-                                        }
-                                        if (hasRename) {
+                                        if (isLocalPlaylist) {
                                             DropdownMenuItem(
                                                 text = { Text(stringResource(R.string.lib_edit_details)) },
                                                 leadingIcon = { Icon(Icons.Rounded.Edit, null) },
@@ -4464,21 +3402,11 @@ fun PlaylistDetailScreen(
                                         }
                                         if (songs.isNotEmpty()) {
                                             DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.pl_export)) },
+                                                text = { Text(stringResource(R.string.pl_export_title)) },
                                                 leadingIcon = { Icon(Icons.Rounded.FileUpload, null) },
                                                 onClick = {
                                                     showOverflow = false
                                                     showExportSheet = true
-                                                }
-                                            )
-                                        }
-                                        if (isLocalPlaylist && onAddSongsRequest != null) {
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.lib_add_from_playlists)) },
-                                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
-                                                onClick = {
-                                                    showOverflow = false
-                                                    onAddSongsRequest()
                                                 }
                                             )
                                         }
@@ -4491,7 +3419,7 @@ fun PlaylistDetailScreen(
                                                     pickCover()
                                                 }
                                             )
-                                            if (songs.any { it.highResThumbnailUrl != null || it.albumArtUri != null || it.thumbnailUrl != null }) {
+                                            if (songs.any { it.albumArtUri != null }) {
                                                 DropdownMenuItem(
                                                     text = { Text(stringResource(R.string.lib_cover_from_songs)) },
                                                     leadingIcon = { Icon(Icons.Rounded.GridView, null) },
@@ -4500,7 +3428,7 @@ fun PlaylistDetailScreen(
                                                         scope.launch {
                                                             val ok = viewModel.coverLocalPlaylistFromSongs(
                                                                 resolvedPlaylist.id,
-                                                                if (localEdition) songs else songRows.map { it.song }
+                                                                songs
                                                             )
                                                             snackbarHostState.showSnackbar(
                                                                 shareContext.getString(
@@ -4526,49 +3454,6 @@ fun PlaylistDetailScreen(
                                                 )
                                             }
                                         }
-                                        if (!localEdition && isLocalPlaylist && isYouTubeConnected && !isUploading &&
-                                            songs.any { it.source == com.ivor.ivormusic.data.SongSource.YOUTUBE }
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.lib_upload_ytm)) },
-                                                leadingIcon = { Icon(Icons.Rounded.CloudUpload, null) },
-                                                onClick = {
-                                                    showOverflow = false
-                                                    isUploading = true
-                                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                                    scope.launch {
-                                                        snackbarHostState.showSnackbar(
-                                                            shareContext.getString(R.string.lib_upload_ytm_started)
-                                                        )
-                                                    }
-                                                    // Uploaded in the ViewModel's scope, so leaving
-                                                    // the page does not abandon it halfway; only
-                                                    // the result message waits on this screen.
-                                                    val upload = viewModel.viewModelScope.async {
-                                                        viewModel.uploadLocalPlaylistToYouTube(
-                                                            name = resolvedPlaylist.name ?: "",
-                                                            description = resolvedPlaylist.description,
-                                                            songs = songs,
-                                                        )
-                                                    }
-                                                    scope.launch {
-                                                        val (result, skipped) = upload.await()
-                                                        isUploading = false
-                                                        val message = when {
-                                                            result == null -> shareContext.getString(R.string.lib_upload_ytm_failed)
-                                                            result.uploaded < result.total -> shareContext.getString(
-                                                                R.string.lib_upload_ytm_partial, result.uploaded, result.total
-                                                            )
-                                                            skipped > 0 -> shareContext.resources.getQuantityString(
-                                                                R.plurals.lib_upload_ytm_done_skipped, skipped, skipped
-                                                            )
-                                                            else -> shareContext.getString(R.string.lib_upload_ytm_done)
-                                                        }
-                                                        snackbarHostState.showSnackbar(message)
-                                                    }
-                                                }
-                                            )
-                                        }
                                         if (canCopyToLocal) {
                                             DropdownMenuItem(
                                                 text = { Text(stringResource(R.string.lib_copy_editable)) },
@@ -4579,47 +3464,19 @@ fun PlaylistDetailScreen(
                                                         HapticFeedbackType.Confirm
                                                     )
                                                     scope.launch {
-                                                        val copied = viewModel.copyPlaylistToLocal(
+                                                        viewModel.createLocalPlaylistWithSongs(
                                                             name = resolvedPlaylist.name,
                                                             description = resolvedPlaylist.description,
                                                             songs = songs
                                                         )
-                                                        if (copied != null) {
-                                                            snackbarHostState.showSnackbar(
-                                                                shareContext.getString(
-                                                                    R.string.lib_copy_editable_done
-                                                                )
-                                                            )
-                                                        }
+                                                        snackbarHostState.showSnackbar(
+                                                            shareContext.getString(R.string.lib_copy_editable_done)
+                                                        )
                                                     }
                                                 }
                                             )
                                         }
-                                        if (hasShare) {
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(R.string.video_options_share)) },
-                                                leadingIcon = { Icon(Icons.Rounded.Share, null) },
-                                                onClick = {
-                                                    showOverflow = false
-                                                    // Only a browse id has a /browse/ page; a
-                                                    // release can also arrive as its OLAK5uy_
-                                                    // playlist, which opens as a playlist.
-                                                    val shareUrl = if (isAlbum && resolvedPlaylist.id.startsWith("MPRE")) {
-                                                        "https://music.youtube.com/browse/${resolvedPlaylist.id}"
-                                                    } else {
-                                                        "https://music.youtube.com/playlist?list=${resolvedPlaylist.id}"
-                                                    }
-                                                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                                        type = "text/plain"
-                                                        putExtra(android.content.Intent.EXTRA_TEXT, shareUrl)
-                                                    }
-                                                    shareContext.startActivity(
-                                                        android.content.Intent.createChooser(send, shareContext.getString(R.string.share_playlist_chooser))
-                                                    )
-                                                }
-                                            )
-                                        }
-                                        if (hasRename) {
+                                        if (isLocalPlaylist) {
                                             HorizontalDivider()
                                             DropdownMenuItem(
                                                 text = {
@@ -4707,11 +3564,9 @@ fun PlaylistDetailScreen(
             if (isReorderMode) {
                 // Vibrant floating toolbar = the M3 Expressive signal for a
                 // temporary edit mode; stays reachable however far the list scrolls
-                val canReorder = isLocalPlaylist ||
-                    (canReorderRemote && songRows.any { it.setVideoId != null })
                 ManageModeToolbar(
-                    hint = if (canReorder) stringResource(R.string.lib_drag_hint) else stringResource(R.string.lib_tap_remove_hint),
-                    icon = if (canReorder) Icons.Rounded.DragIndicator else Icons.Rounded.RemoveCircleOutline,
+                    hint = stringResource(R.string.lib_drag_hint),
+                    icon = Icons.Rounded.DragIndicator,
                     onDone = exitReorderMode,
                     modifier = Modifier.padding(
                         bottom = com.ivor.ivormusic.ui.components.LocalBottomOverlayInset.current
@@ -4759,7 +3614,6 @@ fun PlaylistDetailScreen(
                 // The status-bar scrim is drawn in the page's ground rather
                 // than in the bare background, so the band the app bar fades
                 // in over is already the page's own color.
-                val ground = playlistPageGround()
                 val windowHeight = com.ivor.ivormusic.ui.theme.windowDpSize().height
                 Column(modifier = Modifier.fillMaxWidth()) {
                     // Beside the tracks the cover is an object in a column,
@@ -4817,12 +3671,8 @@ fun PlaylistDetailScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (heroArt != null) {
-                                    // Asked for at the size it is drawn and
-                                    // layered over the feed-size original.
                                     VideoThumbnail(
-                                        thumbnailUrl = heroArt,
-                                        highResThumbnailUrl = googleImageAtSize(heroArt, HERO_COVER_PX)
-                                            ?.takeIf { it != heroArt },
+                                        model = heroArt,
                                         contentDescription = null,
                                         modifier = Modifier.fillMaxSize(),
                                         showProgress = false,
@@ -4944,80 +3794,6 @@ fun PlaylistDetailScreen(
                         )
                     }
 
-                    androidx.compose.foundation.layout.FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = PLAYLIST_GUTTER)
-                            .padding(top = 10.dp),
-                        // Centred rather than on the title's rail: these wrap
-                        // to their own line under two full-width controls, and
-                        // a lone pill hanging off the left edge under them
-                        // reads as a stray rather than as the row's second
-                        // rank. Centring also keeps it looking deliberate
-                        // whether there are one, two or three of them.
-                        horizontalArrangement = Arrangement.spacedBy(
-                            8.dp,
-                            Alignment.CenterHorizontally
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        // Keeping a playlist is the whole point of arriving
-                        // here from search, so it sits in the header rather
-                        // than behind the overflow. Play is still the one
-                        // primary action, above this secondary group.
-                        if (canSavePlaylist) {
-                            FilledTonalButton(
-                                onClick = {
-                                    val nowSaved = viewModel.toggleSavedPlaylist(
-                                        resolvedPlaylist,
-                                        isAlbum = isAlbum
-                                    )
-                                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                                    scope.launch {
-                                        val snackbarMsg =
-                                            if (nowSaved) shareContext.getString(R.string.lib_saved_to_library)
-                                            else shareContext.getString(R.string.lib_removed_from_library)
-                                        snackbarHostState.showSnackbar(snackbarMsg)
-                                    }
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                // Crossfade rather than a spatial spec: the
-                                // button must not resize under the finger that
-                                // is still on it.
-                                AnimatedContent(
-                                    targetState = isSavedPlaylist,
-                                    transitionSpec = { fadeIn() togetherWith fadeOut() },
-                                    label = "savePlaylist"
-                                ) { saved ->
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = if (saved) Icons.Rounded.BookmarkAdded
-                                                else Icons.Rounded.BookmarkAdd,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(if (saved) stringResource(R.string.cd_saved) else stringResource(R.string.action_save))
-                                    }
-                                }
-                            }
-                        }
-
-                        // Saving keeps a live reference; downloading makes the
-                        // loaded snapshot available offline. They stay separate
-                        // actions because either can be useful without the other.
-                        if (!localEdition && songs.isNotEmpty()) {
-                            MusicPlaylistDownloadAction(
-                                playlistId = resolvedPlaylist.id,
-                                playlistTitle = resolvedPlaylist.name,
-                                artworkUrl = resolvedPlaylist.thumbnailUrl,
-                                songs = songs,
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            )
-                        }
-                    }
-
                     // Tap to expand: a published playlist's description can
                     // run to paragraphs, and two lines is all the page owes
                     // it before the tracks.
@@ -5044,12 +3820,12 @@ fun PlaylistDetailScreen(
             if (showTracks) {
             // Track section header. Hidden while searching - the search field
             // already labels what the list below it is.
-            if (!isSearchActive && !isFetching.value && songs.isNotEmpty()) {
+            if (!isSearchActive && songs.isNotEmpty()) {
                 item {
                     TrackSectionHeader(
                         countLabel = if (songs.size == 1) "1 track" else "${songs.size} tracks",
                         manageEnabled = isReorderMode,
-                        canEdit = canEditSongs,
+                        canEdit = isLocalPlaylist,
                         sortButton = if (canSortTracks && !isReorderMode && songs.size > 1) {
                             {
                                 PlaylistTrackSortButton(
@@ -5091,41 +3867,11 @@ fun PlaylistDetailScreen(
             }
 
             when {
-                isFetching.value -> item { TrackSkeletonList() }
-
                 filteredSongs.isEmpty() && searchQuery.isNotBlank() -> item {
                     EmptyLibraryState(
                         icon = Icons.Rounded.SearchOff,
                         title = stringResource(R.string.search_no_results),
                         subtitle = "Nothing in this ${if (isAlbum) "album" else "playlist"} matches \"$searchQuery\""
-                    )
-                }
-
-                !localEdition && songs.isEmpty() && loadAttempted && !isLocalPlaylist && !isAlbum -> item {
-                    // A remote playlist that came back empty is more often a
-                    // failed fetch than a genuinely empty playlist, so this
-                    // state offers the recovery instead of dead-ending.
-                    EmptyLibraryState(
-                        icon = Icons.Rounded.CloudOff,
-                        title = stringResource(R.string.lib_load_failed_title),
-                        subtitle = stringResource(R.string.lib_load_failed_body),
-                        action = {
-                            Button(onClick = {
-                                scope.launch {
-                                    isFetching.value = true
-                                    songRows = playlistSongRows(
-                                        viewModel.fetchPlaylistSongs(resolvedPlaylist.id),
-                                        trackKeyPrefix
-                                    )
-                                    remoteRowIdsLoaded = false
-                                    isFetching.value = false
-                                }
-                            }) {
-                                Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.action_retry))
-                            }
-                        }
                     )
                 }
 
@@ -5136,16 +3882,8 @@ fun PlaylistDetailScreen(
                         icon = Icons.Rounded.MusicNote,
                         title = stringResource(if (isAlbum) R.string.lib_album_empty else R.string.lib_playlist_empty),
                         subtitle = "Songs you add to this ${if (isAlbum) "album" else "playlist"} will show up here",
-                        action = if (isLocalPlaylist && localEdition && onSearchSongsRequest != null) {
+                        action = if (isLocalPlaylist && onSearchSongsRequest != null) {
                             { Button(onClick = onSearchSongsRequest) { Text(stringResource(R.string.import_title)) } }
-                        } else if (isLocalPlaylist && onAddSongsRequest != null) {
-                            {
-                                Button(onClick = onAddSongsRequest) {
-                                    Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(stringResource(R.string.lib_add_from_playlists))
-                                }
-                            }
                         } else null
                     )
                 }
@@ -5155,12 +3893,8 @@ fun PlaylistDetailScreen(
                     key = { _, row -> row.key }
                 ) { index, row ->
                     val song = row.song
-                    // Manage mode: song removal for local and YouTube playlists.
-                    // Drag reordering works locally and on owned "PL" playlists
-                    // (remote rows become draggable once their setVideoId loads).
-                    val manageEnabled = isReorderMode && searchQuery.isBlank() && canEditSongs
-                    val reorderEnabled = manageEnabled &&
-                        (isLocalPlaylist || (canReorderRemote && row.setVideoId != null))
+                    val manageEnabled = isReorderMode && searchQuery.isBlank() && isLocalPlaylist
+                    val reorderEnabled = manageEnabled
                     val isDragging = draggingKey == row.key
 
                     // The handle drags on touch (the discoverable path); long
@@ -5312,23 +4046,19 @@ fun PlaylistDetailScreen(
     }
     } // MaterialTheme(artworkScheme)
 
-    if (showEditDialog && (isLocalPlaylist || canRenameDeleteYouTube)) {
+    if (showEditDialog && isLocalPlaylist) {
         EditPlaylistDialog(
             initialName = resolvedPlaylist.name,
             initialDescription = resolvedPlaylist.description,
             onDismiss = { showEditDialog = false },
             onConfirm = { newName, newDescription ->
-                if (isLocalPlaylist) {
-                    viewModel.updateLocalPlaylist(resolvedPlaylist.id, newName, newDescription)
-                } else {
-                    viewModel.renameYouTubePlaylist(resolvedPlaylist.id, newName, newDescription)
-                }
+                viewModel.updateLocalPlaylist(resolvedPlaylist.id, newName, newDescription)
                 showEditDialog = false
             }
         )
     }
 
-    if (showDeleteDialog && (isLocalPlaylist || canRenameDeleteYouTube)) {
+    if (showDeleteDialog && isLocalPlaylist) {
         // Destructive confirmation runs calm: no bounce, no scale-in entrance.
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
@@ -5352,25 +4082,14 @@ fun PlaylistDetailScreen(
             title = { Text(stringResource(R.string.delete_playlist_q)) },
             text = {
                 Text(
-                    // Only reached for the account's own playlists when it can
-                    // actually be deleted there; a local one stays device-only.
-                    if (!isLocalPlaylist) {
-                        "This will permanently delete \"${resolvedPlaylist.name}\" from your YouTube account. " +
-                            stringResource(R.string.lib_delete_body)
-                    } else {
-                        "This will permanently remove \"${resolvedPlaylist.name}\" from this device."
-                    },
+                    "This will permanently remove \"${resolvedPlaylist.name}\" from this device.",
                     textAlign = TextAlign.Center
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        if (isLocalPlaylist) {
-                            viewModel.deleteLocalPlaylist(resolvedPlaylist.id)
-                        } else {
-                            viewModel.deleteYouTubePlaylist(resolvedPlaylist.id)
-                        }
+                        viewModel.deleteLocalPlaylist(resolvedPlaylist.id)
                         showDeleteDialog = false
                         onBack()
                     },
@@ -5384,51 +4103,6 @@ fun PlaylistDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    songPendingRemoval?.let { song ->
-        // Same calm destructive idiom as the delete dialog above: no bounce,
-        // no scale-in entrance, error-colored confirm.
-        AlertDialog(
-            onDismissRequest = { songPendingRemoval = null },
-            shape = RoundedCornerShape(32.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            title = { Text(stringResource(R.string.remove_from_account_q)) },
-            text = {
-                Text(
-                    if (resolvedPlaylist.id == "LM") {
-                        "Removing \"${song.title}\" from Your Likes removes the like from your YouTube account, everywhere you use YouTube."
-                    } else {
-                        "This removes \"${song.title}\" from \"${resolvedPlaylist.name}\" on your YouTube account, everywhere you use YouTube."
-                    }
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.removeSongFromYouTubePlaylist(resolvedPlaylist.id, song)
-                        scope.launch {
-                            snackbarHostState.showSnackbar(
-                                message = "Removed ${song.title}",
-                                duration = SnackbarDuration.Short
-                            )
-                        }
-                        songPendingRemoval = null
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    )
-                ) {
-                    Text(stringResource(R.string.remove))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { songPendingRemoval = null }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }

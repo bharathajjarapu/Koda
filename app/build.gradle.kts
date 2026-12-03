@@ -19,28 +19,17 @@ val localProps = Properties().apply {
 fun signingCredential(envName: String, propName: String): String? =
     System.getenv(envName) ?: localProps.getProperty(propName)
 
-val localEdition = true
-
 android {
     namespace = "com.ivor.ivormusic"
     compileSdk = 37
 
     defaultConfig {
-        // Local Edition: device music only, no YouTube. Its own id so it
-        // installs beside the YouTube app; the namespace stays com.ivor.ivormusic.
-        applicationId = if (localEdition) "com.ivor.ivormusic.local" else "com.ivor.ivormusic"
-        buildConfigField("boolean", "LOCAL_EDITION", localEdition.toString())
-        // Android 8.0. Anything below 33 only works because core library
-        // desugaring is enabled below - NewPipe Extractor calls Java 10/11
-        // methods (URLEncoder.encode(String, Charset) and friends) that the
-        // platform did not gain until API 33.
+        applicationId = "com.ivor.ivormusic.local"
         minSdk = 26
         targetSdk = 36
         versionCode = 32
         versionName = "5.4"
-        manifestPlaceholders["appLabel"] = if (localEdition) "Koda Local" else "@string/app_name"
-        manifestPlaceholders["audioChooserLabel"] = if (localEdition) "Koda Local" else "@string/app_name"
-        manifestPlaceholders["fullEditionHandoffs"] = (!localEdition).toString()
+        manifestPlaceholders["appLabel"] = "Koda Local"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -100,11 +89,10 @@ android {
     buildTypes {
         debug {
             // Install beside the release app instead of replacing its data,
-            // widgets, media session and sign-in state during testing.
+            // widgets and media session during testing.
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
-            manifestPlaceholders["appLabel"] = if (localEdition) "Koda Local Debug" else "Koda Debug"
-            if (localEdition) manifestPlaceholders["audioChooserLabel"] = "Koda Local Debug"
+            manifestPlaceholders["appLabel"] = "Koda Local Debug"
         }
         release {
             signingConfig = signingConfigs.getByName("release")
@@ -119,25 +107,11 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
-        // Load-bearing below API 33, not a nice-to-have. NewPipe Extractor
-        // compiles against Java 10/11 library APIs that Android only shipped in
-        // API 33 - java.net.URLEncoder.encode(String, Charset),
-        // URLDecoder.decode(String, Charset) and
-        // Collectors.toUnmodifiableList(). D8's built-in backports do not cover
-        // those three, so without this every search throws NoSuchMethodError.
         isCoreLibraryDesugaringEnabled = true
     }
     buildFeatures {
         compose = true
         buildConfig = true
-    }
-
-    packaging {
-        resources {
-            // Protobuf ships its schema sources for tooling; the generated
-            // runtime messages in the APK do not read them.
-            excludes += "/google/protobuf/*.proto"
-        }
     }
 
     testOptions {
@@ -174,10 +148,11 @@ kotlin {
     }
 }
 
-// Build info available via BuildConfig
-android.defaultConfig.apply {
-    buildConfigField("String", "GITHUB_REPO", "\"ivorisnoob/Koda\"")
-    buildConfigField("String", "GITHUB_USERNAME", "\"ivorisnoob\"")
+// Bundled fonts are not Gradle dependencies, so their OFL entries are declared here.
+aboutLibraries {
+    collect {
+        configPath = file("aboutlibraries")
+    }
 }
 
 dependencies {
@@ -194,18 +169,7 @@ dependencies {
     // HCT scheme generation; UI remains Compose Material 3 Expressive.
     implementation(libs.material.color.utilities)
     implementation(libs.androidx.media3.exoplayer)
-    // DefaultMediaSourceFactory loads DashMediaSource / HlsMediaSource
-    // reflectively and throws "Module missing for content type" without these.
-    // Load-bearing: the NewPipe stream fallback returns a DASH manifest for
-    // some videos and an HLS URL for every live stream, so a video player
-    // without them dead-ends on "Source error" for exactly those.
-    implementation(libs.androidx.media3.exoplayer.dash)
-    implementation(libs.androidx.media3.exoplayer.hls)
-    implementation(libs.androidx.media3.ui)
     implementation(libs.androidx.media3.session)
-    // The GL pipeline behind ExoPlayer.setVideoEffects, which the opt-in
-    // frame interpolation runs in. ExoPlayer finds it reflectively.
-    implementation(libs.androidx.media3.effect)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.compose.material.icons.extended)
@@ -216,19 +180,11 @@ dependencies {
     // Bridges a Material 3 ColorScheme into Glance, so the widgets follow the
     // palette chosen in Settings instead of raw system dynamic color.
     implementation(libs.androidx.glance.material3)
-    // The background upload check over the local subscriptions feed.
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.aboutlibraries.compose.m3)
     implementation(libs.androidx.graphics.shapes)
-    implementation(libs.androidx.ui.text.google.fonts)
     implementation(libs.androidx.palette)
 
-    // YouTube Music Integration
-    implementation(libs.newpipe.extractor) {
-        // NewPipe calls Rhino's core API directly; its optional javax.script
-        // adapter has no call sites in either the extractor or Koda.
-        exclude(group = "org.mozilla", module = "rhino-engine")
-    }
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.security.crypto)

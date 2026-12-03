@@ -121,9 +121,9 @@ enum class LayoutAction(val id: String) {
         /** The actions a button can be given, in the order the picker shows them. */
         val forButtons: List<LayoutAction> = listOf(
             PLAY_PAUSE, PREVIOUS, NEXT, SEEK_BACK, SEEK_FORWARD,
-            LIKE, DOWNLOAD, SHUFFLE, REPEAT, QUEUE, LYRICS,
-            SLEEP_TIMER, RADIO, STANDBY, OPTIONS, COLLAPSE
-        ).filterNot { com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && (it == RADIO || it == DOWNLOAD) }
+            LIKE, SHUFFLE, REPEAT, QUEUE, LYRICS,
+            SLEEP_TIMER, STANDBY, OPTIONS, COLLAPSE
+        )
 
         /** What a tap on the cover can do. Double tap stays the ten-second seek. */
         val forCover: List<LayoutAction> = listOf(NONE, PLAY_PAUSE, LYRICS, QUEUE, OPTIONS)

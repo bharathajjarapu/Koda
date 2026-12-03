@@ -23,8 +23,8 @@ import kotlinx.coroutines.launch
  * than the time anyone heard of it. Recording here covers every route into
  * playback, and the ledger measures the listening.
  *
- * [sample] runs on the main thread with the audible player (it follows a
- * crossfade's engine swap, as the Last.fm tracker does). Writes go through one
+ * [sample] runs on the main thread with the audible player and follows a
+ * crossfade's engine swap. Writes go through one
  * queue on the IO dispatcher, in order, so an amendment can never overtake the
  * play it amends.
  */

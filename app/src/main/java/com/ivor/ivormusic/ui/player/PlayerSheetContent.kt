@@ -41,34 +41,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.IconButtonShapes
 import androidx.compose.material3.LoadingIndicator
@@ -81,7 +71,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -91,7 +80,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -125,9 +113,7 @@ import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.toPath
 import androidx.media3.common.Player
 import com.ivor.ivormusic.R
-import com.ivor.ivormusic.data.PlaylistDisplayItem
 import com.ivor.ivormusic.data.Song
-import com.ivor.ivormusic.data.SongSource
 import com.ivor.ivormusic.data.isUnknownArtist
 import com.ivor.ivormusic.data.isUnknownTitle
 import com.ivor.ivormusic.data.queuePlaylistDateText
@@ -157,7 +143,7 @@ import kotlin.math.abs
  * filled control in a standard button group - and everything else in tonal
  * containers that change shape when pressed or turned on.
  *
- * Below the controls, Up next, Lyrics and Related open a panel that rises over
+ * Below the controls, Up next and Lyrics open a panel that rises over
  * the player. Its open flag is [rememberPlayerQueueOpen], shared with
  * [ExpandablePlayer], so back closes the panel and returns to the player, the
  * same as every other style's queue.
@@ -168,12 +154,8 @@ fun PlayerSheetContent(
     viewModel: PlayerViewModel,
     ambientBackground: Boolean = true,
     onCollapse: () -> Unit,
-    onLoadMore: () -> Unit = {},
     onArtistClick: (String) -> Unit = {},
-    /** Hand this song to the video player; null where there is no video pipeline. */
-    onWatchAsVideo: (() -> Unit)? = null,
     onAlbumClick: (String) -> Unit = {},
-    onOpenAlbum: (PlaylistDisplayItem) -> Unit = {}
 ) {
     // Back is handled by ExpandablePlayer: it collapses the player, or closes
     // this style's panel first while the panel is open.
@@ -181,9 +163,7 @@ fun PlayerSheetContent(
     val panel = rememberClassicPanelState()
     var showOptions by rememberNowPlayingOptionsOpen()
 
-    val albumArtUrl = currentSong?.highResThumbnailUrl
-        ?: currentSong?.thumbnailUrl
-        ?: currentSong?.albumArtUri?.toString()
+    val albumArtUrl = currentSong?.albumArtUri?.toString()
 
     Box(
         modifier = Modifier
@@ -213,8 +193,6 @@ fun PlayerSheetContent(
             state = panel,
             viewModel = viewModel,
             currentSong = currentSong,
-            onLoadMore = onLoadMore,
-            onArtistClick = onArtistClick
         )
     }
 
@@ -226,9 +204,7 @@ fun PlayerSheetContent(
                 viewModel = viewModel,
                 onDismiss = { showOptions = false },
                 onArtistClick = onArtistClick,
-                onWatchAsVideo = onWatchAsVideo,
                 onAlbumClick = onAlbumClick,
-                onOpenAlbum = onOpenAlbum
             )
         }
     }
@@ -238,14 +214,11 @@ fun PlayerSheetContent(
 internal enum class ClassicTab(val label: Int, val icon: ImageVector) {
     UpNext(R.string.cl_tab_up_next, Icons.AutoMirrored.Rounded.QueueMusic),
     Lyrics(R.string.cl_tab_lyrics, Icons.Rounded.Lyrics),
-    Related(R.string.cl_tab_related, Icons.Rounded.Explore)
+    // Retained for previously saved panel state.
+    Related(R.string.cl_tab_up_next, Icons.AutoMirrored.Rounded.QueueMusic)
 }
 
-private val classicTabs = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-    listOf(ClassicTab.UpNext, ClassicTab.Lyrics)
-} else {
-    ClassicTab.entries
-}
+private val classicTabs = listOf(ClassicTab.UpNext, ClassicTab.Lyrics)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -268,9 +241,6 @@ private fun ClassicNowPlaying(
     val shuffleOn by viewModel.shuffleModeEnabled.collectAsState()
     val repeatMode by viewModel.repeatMode.collectAsState()
     val isFavorite by viewModel.isCurrentSongLiked.collectAsState()
-    // Collected so the download button follows the download as it runs.
-    val downloadingIds by viewModel.downloadingIds.collectAsState()
-    val downloadedSongs by viewModel.downloadedSongs.collectAsState()
     val haptics = rememberPlayerHaptics()
     val sleepTimer = rememberSleepTimerControl(viewModel = viewModel)
     // Playing or about to: the cover and the play button both read this.
@@ -403,32 +373,6 @@ private fun ClassicNowPlaying(
                 )
                 val song = currentSong
                 if (song != null) {
-                    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                        val isLocal = viewModel.isLocalOriginal(song)
-                        val isDownloading = song.id in downloadingIds
-                        val isDownloaded = downloadedSongs.any { it.id == song.id }
-                        Spacer(Modifier.width(8.dp))
-                        FilledTonalIconToggleButton(
-                            checked = isDownloaded || isDownloading || isLocal,
-                            onCheckedChange = { if (!isDownloading && !isLocal) viewModel.toggleDownload(song) },
-                            modifier = Modifier
-                                .size(52.dp)
-                                .captureAs("classic.download", 11) { classicButton(LayoutAction.DOWNLOAD) }
-                        ) {
-                            when {
-                                isLocal -> Icon(Icons.Rounded.Smartphone, contentDescription = stringResource(R.string.cd_local_file))
-                                isDownloading -> CircularWavyProgressIndicator(
-                                    modifier = Modifier.size(22.dp),
-                                    color = LocalContentColor.current
-                                )
-                                isDownloaded -> Icon(
-                                    Icons.Rounded.CheckCircle,
-                                    contentDescription = stringResource(R.string.song_options_downloaded)
-                                )
-                                else -> Icon(Icons.Rounded.Download, contentDescription = stringResource(R.string.song_options_download))
-                            }
-                        }
-                    }
                     Spacer(Modifier.width(8.dp))
                     FilledTonalIconToggleButton(
                         checked = isFavorite,
@@ -569,9 +513,9 @@ private fun ClassicNowPlaying(
 }
 
 /**
- * Up next, Lyrics and Related, under the controls: one tonal container with a
+ * Up next and Lyrics, under the controls: one tonal container with a
  * grip, so it reads as something that comes up from the edge, and labels kept
- * beside the icons - an icon alone does not say "Related".
+ * beside the icons.
  */
 @Composable
 internal fun ClassicPanelEntry(
@@ -634,8 +578,6 @@ private fun ClassicPanel(
     onClose: () -> Unit,
     onDragPanel: (Float) -> Unit,
     onSettlePanel: (Float) -> Unit,
-    onLoadMore: () -> Unit,
-    onArtistClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isPlaying by viewModel.isPlaying.collectAsState()
@@ -762,10 +704,9 @@ private fun ClassicPanel(
                     label = "classicPanelTab"
                 ) { shown ->
                     when (shown) {
-                        ClassicTab.UpNext -> ClassicUpNext(
+                        ClassicTab.UpNext, ClassicTab.Related -> ClassicUpNext(
                             viewModel = viewModel,
                             removal = removal,
-                            onLoadMore = onLoadMore
                         )
                         ClassicTab.Lyrics -> {
                             val lyrics by viewModel.lyricsResult.collectAsState()
@@ -778,12 +719,6 @@ private fun ClassicPanel(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
-                        ClassicTab.Related -> ClassicRelated(
-                            viewModel = viewModel,
-                            song = currentSong,
-                            onArtistClick = onArtistClick,
-                            onAnnounce = { removal.announce(it) }
-                        )
                     }
                 }
             }
@@ -808,15 +743,10 @@ private fun ClassicPanel(
 private fun ClassicUpNext(
     viewModel: PlayerViewModel,
     removal: com.ivor.ivormusic.ui.components.QueueRemovalController,
-    onLoadMore: () -> Unit
 ) {
     val context = LocalContext.current
     val queue by viewModel.currentQueue.collectAsState()
     val currentQueueItemId by viewModel.currentQueueItemId.collectAsState()
-    val isLoadingMore by viewModel.isLoadingMore.collectAsState()
-    val downloadingIds by viewModel.downloadingIds.collectAsState()
-    val downloadedSongs by viewModel.downloadedSongs.collectAsState()
-    val downloadedIds = remember(downloadedSongs) { downloadedSongs.mapTo(HashSet()) { it.id } }
     var showSaveDialog by remember { mutableStateOf(false) }
 
     if (queue.isEmpty()) {
@@ -883,17 +813,6 @@ private fun ClassicUpNext(
                     last = index == queue.lastIndex,
                     onClick = { viewModel.skipToQueueItem(item.id) },
                     modifier = Modifier.queueDragLongPress(reorder, key),
-                    status = {
-                        when {
-                            item.song.id in downloadingIds -> CircularWavyProgressIndicator(modifier = Modifier.size(16.dp))
-                            item.song.id in downloadedIds -> Icon(
-                                Icons.Rounded.CheckCircle,
-                                contentDescription = stringResource(R.string.song_options_downloaded),
-                                tint = LocalContentColor.current.copy(alpha = 0.72f),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    },
                     trailing = {
                         QueueDragHandle(
                             state = reorder,
@@ -902,21 +821,6 @@ private fun ClassicUpNext(
                         )
                     }
                 )
-            }
-        }
-        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) item(key = "up_next_more") {
-            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp), contentAlignment = Alignment.Center) {
-                FilledTonalButton(onClick = onLoadMore, enabled = !isLoadingMore, shapes = ButtonDefaults.shapes()) {
-                    if (isLoadingMore) {
-                        LoadingIndicator(modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(stringResource(R.string.loading))
-                    } else {
-                        Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(stringResource(R.string.load_more))
-                    }
-                }
             }
         }
     }
@@ -936,127 +840,6 @@ private fun ClassicUpNext(
                 }
             }
         )
-    }
-}
-
-/**
- * Related: songs like the one playing, from YouTube Music's own radio for it,
- * asked for when this tab is opened (see [PlayerViewModel.relatedSongsFor]).
- * A tap starts that song's own radio, as it does in YouTube Music; the plus
- * queues it without leaving what is playing.
- */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun ClassicRelated(
-    viewModel: PlayerViewModel,
-    song: Song?,
-    onArtistClick: (String) -> Unit,
-    onAnnounce: (String) -> Unit
-) {
-    val context = LocalContext.current
-    if (song == null) return
-    if (song.source != SongSource.YOUTUBE) {
-        ClassicPanelMessage(stringResource(R.string.cl_related_device))
-        return
-    }
-    var attempt by remember(song.id) { mutableStateOf(0) }
-    val related by produceState<List<Song>?>(initialValue = null, song.id, attempt) {
-        value = null
-        value = viewModel.relatedSongsFor(song)
-    }
-    val list = related
-    when {
-        list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            LoadingIndicator()
-        }
-        list.isEmpty() -> Column(
-            modifier = Modifier.fillMaxSize().padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text(
-                stringResource(R.string.cl_related_none),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(12.dp))
-            Button(onClick = { attempt++ }, shapes = ButtonDefaults.shapes()) {
-                Text(stringResource(R.string.action_retry))
-            }
-        }
-        else -> LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            val artist = song.artist.takeIf { !isUnknownArtist(it) }
-            if (artist != null) {
-                item(key = "related_artist") {
-                    Surface(
-                        onClick = { onArtistClick(artist) },
-                        shape = RoundedCornerShape(28.dp),
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = MaterialShapes.Cookie9Sided.toShape(),
-                                color = MaterialTheme.colorScheme.tertiary,
-                                contentColor = MaterialTheme.colorScheme.onTertiary,
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.Person, contentDescription = null)
-                                }
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Text(
-                                stringResource(R.string.cl_related_more_from, artist),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-            item(key = "related_header") {
-                Text(
-                    stringResource(R.string.cl_related_like_this),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
-                )
-            }
-            itemsIndexed(list, key = { _, item -> "related_${item.id}" }) { index, item ->
-                ClassicSongRow(
-                    song = item,
-                    first = index == 0,
-                    last = index == list.lastIndex,
-                    onClick = { viewModel.playSongRadio(item) },
-                    trailing = {
-                        IconButton(
-                            onClick = {
-                                viewModel.addToQueue(listOf(item))
-                                onAnnounce(context.getString(R.string.cl_added_to_queue, item.title))
-                            },
-                            shapes = IconButtonDefaults.shapes()
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                contentDescription = stringResource(R.string.song_options_add_to_queue)
-                            )
-                        }
-                    }
-                )
-            }
-        }
     }
 }
 
@@ -1085,7 +868,6 @@ private fun ClassicSongRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     currentOccurrence: Boolean? = null,
-    status: @Composable () -> Unit = {},
     trailing: @Composable () -> Unit
 ) {
     val highlighted = currentOccurrence == true
@@ -1136,18 +918,13 @@ private fun ClassicSongRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        song.artist,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = LocalContentColor.current.copy(alpha = 0.72f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    status()
-                }
+                Text(
+                    song.artist,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LocalContentColor.current.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             trailing()
         }
@@ -1339,7 +1116,7 @@ internal fun ClassicTransportGroup(
 private val CLASSIC_PANEL_SPRING = spring<Float>(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow)
 
 /**
- * Classic's rising panel - Up next, Lyrics and Related over the player - as
+ * Classic's rising panel - Up next and Lyrics over the player - as
  * state both Classic and a custom layout carrying Classic's tab bar can hold.
  * The open flag is the player's queue flag ([rememberPlayerQueueOpen]), so
  * back closes the panel before it collapses the player; the position, 0 closed
@@ -1419,8 +1196,6 @@ internal fun ClassicPanelHost(
     state: ClassicPanelState,
     viewModel: PlayerViewModel,
     currentSong: Song?,
-    onLoadMore: () -> Unit,
-    onArtistClick: (String) -> Unit,
 ) {
     val panelVisible by remember(state) { derivedStateOf { state.position.value > 0f } }
     if (panelVisible) {
@@ -1432,8 +1207,6 @@ internal fun ClassicPanelHost(
             onClose = state::close,
             onDragPanel = state::drag,
             onSettlePanel = state::settle,
-            onLoadMore = onLoadMore,
-            onArtistClick = onArtistClick,
             modifier = Modifier.graphicsLayer {
                 translationY = (1f - state.position.value) * size.height
             }
@@ -1490,7 +1263,6 @@ internal fun ClassicCoverArt(
     active: Boolean,
     modifier: Modifier = Modifier,
     gestures: Modifier = Modifier,
-    motionEligible: Boolean = true,
 ) {
     val pausedness by animateFloatAsState(
         targetValue = if (active) 0f else 1f,
@@ -1512,14 +1284,13 @@ internal fun ClassicCoverArt(
         // No shadow under the cookie in a shrunk preview: see LocalPlayerMiniature.
         shadowElevation = if (LocalPlayerMiniature.current) 0.dp else 12.dp
     ) {
-        val artSong = song?.takeIf { it.albumArtUri != null || it.thumbnailUrl != null }
+        val artSong = song?.takeIf { it.albumArtUri != null }
         if (artSong != null) {
             PlayerArtwork(
                 song = artSong,
                 contentDescription = stringResource(R.string.cd_album_art),
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                motionEligible = motionEligible
             )
         } else {
             BoxWithConstraints(
@@ -1592,7 +1363,6 @@ internal fun ClassicTitle(
 internal fun ClassicSkinBlock(
     block: LayoutBlock,
     host: LayoutHost,
-    motionArtwork: Boolean,
     fallback: @Composable (LayoutInk) -> Unit,
 ) {
     val viewModel = host.viewModel
@@ -1606,7 +1376,6 @@ internal fun ClassicSkinBlock(
             ClassicCoverArt(
                 song = song,
                 active = isPlaying || (isBuffering && playWhenReady),
-                motionEligible = motionArtwork,
                 modifier = Modifier.fillMaxSize(),
                 gestures = Modifier.layoutCoverGestures(block, host)
             )

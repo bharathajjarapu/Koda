@@ -17,10 +17,7 @@ import java.util.zip.ZipOutputStream
  * **This half is deliberately format only.** Nothing here touches a Context,
  * a preference file or the filesystem - [BackupRepository] collects a
  * [BackupSnapshot] off the device and applies one back onto it, and this
- * object turns that snapshot into bytes and back. The same split
- * [SubscriptionTransfer] uses, and for the same reason: a format that can be
- * exercised without a device is a format whose edge cases can actually be
- * reasoned about.
+ * object turns that snapshot into bytes and back.
  *
  * **It is a zip rather than one JSON document**, for two reasons that both
  * matter. Playlist covers are binary - a chosen one is a photo the user
@@ -43,36 +40,16 @@ import java.util.zip.ZipOutputStream
  * ```
  * manifest.json       what this file is, when it was made, and what is in it
  * preferences.json    device-wide preference files, key by key, typed
- * profiles.json       the profile roster - never the cookies (see below)
+ * profiles.json       the profile roster
  * profile-data.json   the per-profile stores, keyed by profile id
  * files/...           verbatim copies of the filesDir entries in scope
  * ```
  *
  * ## The profile split is carried structurally, not as raw keys
  *
- * Local subscriptions, the not-recommended blocklist, watch history, upload
- * mutes and - since format 2 - listening history, liked songs and search
- * history are keyed per profile through [ProfileManager.profileScopedKey],
- * while playlists, downloads and theme are device-wide. A restore that
- * flattened that would put one account's blocklist onto another.
- *
- * Dumping the raw scoped keys would not survive the trip either, because the
- * suffix is a device-local UUID and the profile migrated from a pre-profiles
- * install deliberately keeps the key *un-suffixed*. Restoring
- * `subscriptions` verbatim onto another device would hand it to whichever
- * profile happened to be that device's legacy one. So [BackupProfileData] is
- * keyed by backup profile id, and the restore recomputes the real key with
- * that device's own legacy id once it knows which local profile each backup
- * profile maps to.
- *
- * ## Cookies are never in the file
- *
- * A session cookie string is a credential for a Google account. A backup is
- * something people keep in Drive and mail to themselves, so [BackupProfile]
- * carries the identity and not the session, and a restored YouTube profile
- * comes back through the existing [Profile.expired] badge asking to be signed
- * into again. Everything else about it - its id, and therefore its
- * subscriptions and blocklist - survives intact.
+ * Since format 2, listening history, likes and searches travel by profile
+ * ID. The receiving device recomputes storage keys so they land on the same
+ * profile even if the receiving device uses different suffixes.
  */
 object BackupTransfer {
 
@@ -155,8 +132,7 @@ object BackupTransfer {
      * [UnsupportedBackupException] instead, because "we cannot read this yet"
      * and "this is not a backup" are different things to tell someone.
      *
-     * The extension is never consulted. Providers lie about both it and the
-     * MIME type, which is the rule [SubscriptionTransfer] already follows.
+     * Providers can misreport the extension and MIME type.
      */
     fun read(input: InputStream): BackupSnapshot? {
         var manifest: BackupManifest? = null
@@ -193,10 +169,7 @@ object BackupTransfer {
                             profileData = parseProfileData(JSONObject(bytes.toString(Charsets.UTF_8)))
 
                         name.startsWith(FILES_PREFIX) -> {
-                            // Entry names are never trusted to build a path -
-                            // the same rule SubscriptionTransfer's archive
-                            // reader follows. A traversal attempt is dropped,
-                            // not sanitised into something plausible.
+                            // Drop traversal paths before they can reach the filesystem.
                             val path = name.removePrefix(FILES_PREFIX)
                             if (isSafeRelativePath(path)) files.add(BackupFile(path, bytes))
                         }
@@ -322,12 +295,8 @@ object BackupTransfer {
             snapshot.profiles.forEach { profile ->
                 array.put(JSONObject().apply {
                     put("id", profile.id)
-                    put("kind", profile.kind)
+                    put("kind", ProfileKind.LOCAL.name)
                     put("name", profile.name)
-                    put("handle", profile.handle ?: JSONObject.NULL)
-                    put("avatarUrl", profile.avatarUrl ?: JSONObject.NULL)
-                    put("datasyncId", profile.datasyncId ?: JSONObject.NULL)
-                    put("pageId", profile.pageId ?: JSONObject.NULL)
                     put("addedAt", profile.addedAt)
                 })
             }
@@ -343,12 +312,7 @@ object BackupTransfer {
                 entry.optString(key).takeIf { it.isNotBlank() && it != "null" }
             BackupProfile(
                 id = id,
-                kind = str("kind") ?: ProfileKind.LOCAL.name,
                 name = str("name") ?: "Profile",
-                handle = str("handle"),
-                avatarUrl = str("avatarUrl"),
-                datasyncId = str("datasyncId"),
-                pageId = str("pageId"),
                 addedAt = entry.optLong("addedAt", 0L)
             )
         }
@@ -358,16 +322,6 @@ object BackupTransfer {
         JSONObject().apply {
             data.forEach { (profileId, entry) ->
                 put(profileId, JSONObject().apply {
-                    put("subscriptions", entry.subscriptions ?: JSONObject.NULL)
-                    put("subscriptionGroups", entry.subscriptionGroups ?: JSONObject.NULL)
-                    put("hiddenVideos", entry.hiddenVideos ?: JSONObject.NULL)
-                    put("blockedChannels", entry.blockedChannels ?: JSONObject.NULL)
-                    put("watchHistory", entry.watchHistory ?: JSONObject.NULL)
-                    put(
-                        "removedFromHistory",
-                        entry.removedFromHistory?.let { JSONArray(it.toList()) } ?: JSONObject.NULL
-                    )
-                    put("resumePositions", entry.resumePositions ?: JSONObject.NULL)
                     put("playHistory", entry.playHistory ?: JSONObject.NULL)
                     put(
                         "likedSongIds",
@@ -375,11 +329,6 @@ object BackupTransfer {
                     )
                     put("likedSongs", entry.likedSongs ?: JSONObject.NULL)
                     put("searchHistory", entry.searchHistory ?: JSONObject.NULL)
-                    put("tasteProfile", entry.tasteProfile ?: JSONObject.NULL)
-                    put(
-                        "uploadMutes",
-                        entry.uploadMutes?.let { JSONArray(it.toList()) } ?: JSONObject.NULL
-                    )
                 })
             }
         }
@@ -394,30 +343,13 @@ object BackupTransfer {
                     .mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
                     .toSet()
             }
-            profileId to BackupProfileData(
-                subscriptions = str("subscriptions"),
-                subscriptionGroups = str("subscriptionGroups"),
-                hiddenVideos = str("hiddenVideos"),
-                blockedChannels = str("blockedChannels"),
-                watchHistory = str("watchHistory"),
-                // Absent in files written before history became per-profile,
-                // which is the normal case for an older backup rather than an
-                // error: it simply restores with nothing removed.
-                removedFromHistory = entry.optJSONArray("removedFromHistory")?.let { array ->
-                    (0 until array.length())
-                        .mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
-                        .toSet()
-                },
-                resumePositions = str("resumePositions"),
-                // The five below are absent from version-1 files, whose copies
-                // of the first four are device-wide instead (see FORMAT_VERSION).
+            val data = BackupProfileData(
                 playHistory = str("playHistory"),
                 likedSongIds = stringSet("likedSongIds"),
                 likedSongs = str("likedSongs"),
-                searchHistory = str("searchHistory"),
-                tasteProfile = str("tasteProfile"),
-                uploadMutes = stringSet("uploadMutes")
+                searchHistory = str("searchHistory")
             )
+            if (data.isEmpty) null else profileId to data
         }.toMap()
 
     // ---------------- Zip plumbing ----------------
@@ -509,48 +441,15 @@ data class BackupManifest(
     }
 }
 
-/**
- * One identity, without its session.
- *
- * [kind] is the raw enum name rather than [ProfileKind] so an unknown kind
- * from a newer build degrades to local instead of throwing.
- */
+/** One local identity. Older archives may describe account fields which are ignored. */
 data class BackupProfile(
     val id: String,
-    val kind: String,
     val name: String,
-    val handle: String? = null,
-    val avatarUrl: String? = null,
-    val datasyncId: String? = null,
-    val addedAt: Long = 0L,
-    /** The brand channel the profile acts as; see [Profile.pageId]. */
-    val pageId: String? = null
+    val addedAt: Long = 0L
 )
 
-/**
- * The stores that belong to one identity, held as the JSON strings the
- * repositories themselves write.
- *
- * Opaque on purpose: re-encoding [LocalSubscription] and [BlockedChannel]
- * here would be a second copy of two parsers that already exist, and the one
- * thing a backup must never do is lose a field because a mirror went stale.
- */
+/** The stores belonging to one profile, in their stored formats. */
 data class BackupProfileData(
-    val subscriptions: String? = null,
-    val subscriptionGroups: String? = null,
-    val hiddenVideos: String? = null,
-    val blockedChannels: String? = null,
-    /** This profile's watch history, which is per-profile like the two above. */
-    val watchHistory: String? = null,
-    /** Ids this profile removed from its history, so a restore keeps them out. */
-    val removedFromHistory: Set<String>? = null,
-    /**
-     * Where this profile left each video, stored beside its history and
-     * therefore scoped the same way. It rides here rather than in the raw
-     * preference copy for the reason the two fields above do: the key carries
-     * a device-local profile suffix that cannot be moved between devices.
-     */
-    val resumePositions: String? = null,
     /** This profile's listening history, the JSON `StatsRepository` writes. */
     val playHistory: String? = null,
     /** The ids this profile liked, including likes with no stored metadata. */
@@ -558,19 +457,10 @@ data class BackupProfileData(
     /** Metadata for this profile's likes, the JSON `LikedSongsRepository` writes. */
     val likedSongs: String? = null,
     /** This profile's recent searches, as stored ("|"-separated). */
-    val searchHistory: String? = null,
-    /** Picked and followed artists, genres and deck songs ([TasteProfileStore]); absent from older backups. */
-    val tasteProfile: String? = null,
-    /** Channels this profile muted for new-upload notifications. */
-    val uploadMutes: Set<String>? = null
+    val searchHistory: String? = null
 ) {
     val isEmpty: Boolean
-        get() = subscriptions == null && subscriptionGroups == null &&
-            hiddenVideos == null && blockedChannels == null &&
-            watchHistory == null && removedFromHistory == null &&
-            resumePositions == null && playHistory == null &&
-            likedSongIds == null && likedSongs == null &&
-            searchHistory == null && uploadMutes == null && tasteProfile == null
+        get() = playHistory == null && likedSongIds == null && likedSongs == null && searchHistory == null
 }
 
 /** A file copied verbatim, at a path relative to `filesDir`. */

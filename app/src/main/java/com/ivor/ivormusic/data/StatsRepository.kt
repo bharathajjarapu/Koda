@@ -66,10 +66,8 @@ data class ArtistStats(
  * The listening history: every qualifying play.
  *
  * **Scoped per profile** (September 2026), with the search history and liked
- * songs. It is what Stats, Recently played, Top artists, Recent albums, Spin,
- * Recap and the signed-out recommendations are built from, so while it was
- * device-wide every profile was shown, and recommended from, every other
- * profile's listening. The profile that was active when this shipped kept the
+ * songs. Stats, Recently played and Recap use the active profile's listening.
+ * The profile that was active when history became scoped kept the
  * existing file (see [ProfileManager.historyOwnerProfileId]); everyone else
  * has their own `play_history_<id>.json`.
  *
@@ -177,8 +175,12 @@ class StatsRepository(private val context: Context) {
         readHistory(historyFile())
     }
 
+    suspend fun loadDeviceHistory(): List<PlayHistoryEntry> = withContext(Dispatchers.IO) {
+        readHistory(historyFile()).filter { it.source == SongSource.LOCAL }
+    }
+
     suspend fun getGlobalStats(): GlobalStats = withContext(Dispatchers.Default) {
-        val history = loadHistory()
+        val history = loadDeviceHistory()
         if (history.isEmpty()) return@withContext GlobalStats()
         // Measured time where it was measured, the song's length before that.
         val totalPlayTime = history.sumOf { it.heardMs / 1000 }
@@ -240,7 +242,7 @@ class StatsRepository(private val context: Context) {
         (timestamp + java.util.TimeZone.getDefault().getOffset(timestamp)) / 86_400_000L
 
     suspend fun getMonthlyPlays(): Map<String, Int> = withContext(Dispatchers.Default) {
-        val history = loadHistory()
+        val history = loadDeviceHistory()
         val calendar = Calendar.getInstance()
         history.groupBy {
             calendar.timeInMillis = it.timestamp
@@ -251,7 +253,7 @@ class StatsRepository(private val context: Context) {
     }
 
     suspend fun getDailyPlays(daysLimit: Int = 7): Map<String, Int> = withContext(Dispatchers.Default) {
-        val history = loadHistory()
+        val history = loadDeviceHistory()
         val calendar = Calendar.getInstance()
         val now = System.currentTimeMillis()
         history.filter { now - it.timestamp < daysLimit * 24 * 60 * 60 * 1000L }

@@ -9,8 +9,7 @@ import com.ivor.ivormusic.MainActivity
 import com.ivor.ivormusic.R
 
 /**
- * The launcher's long-press shortcuts: open straight into music mode or video
- * mode. Each can be dragged onto the home screen as its own icon.
+ * The launcher's long-press music shortcut can be dragged onto the home screen.
  *
  * Dynamic rather than a static shortcuts.xml, for two reasons. A static
  * shortcut's intent names its package literally, which is wrong on the
@@ -21,24 +20,14 @@ import com.ivor.ivormusic.R
  * re-attaches to the new alias instead of vanishing with the old one.
  */
 object ModeShortcuts {
-    /** Carried by a shortcut's intent; [MainActivity] switches mode on it. */
     const val ACTION_OPEN_MUSIC = "com.ivor.ivormusic.action.OPEN_MUSIC"
-    const val ACTION_OPEN_VIDEOS = "com.ivor.ivormusic.action.OPEN_VIDEOS"
 
     fun publish(context: Context) {
         val manager = context.getSystemService(ShortcutManager::class.java) ?: return
-        val shortcuts = buildList {
-            add(
-                shortcut(context, "open_music", ACTION_OPEN_MUSIC,
-                    R.string.shortcut_music, R.string.shortcut_music_long, R.drawable.ic_shortcut_music, rank = 0)
-            )
-            if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                add(
-                    shortcut(context, "open_videos", ACTION_OPEN_VIDEOS,
-                        R.string.shortcut_videos, R.string.shortcut_videos_long, R.drawable.ic_shortcut_videos, rank = 1)
-                )
-            }
-        }
+        val shortcuts = listOf(
+            shortcut(context, "open_music", ACTION_OPEN_MUSIC,
+                R.string.shortcut_music, R.string.shortcut_music_long, R.drawable.ic_shortcut_music, rank = 0)
+        )
         // A launcher can refuse (rate limits, no launcher activity enabled
         // mid icon switch); the shortcuts are a convenience, never a crash.
         runCatching { manager.dynamicShortcuts = shortcuts }

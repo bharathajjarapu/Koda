@@ -2,9 +2,10 @@ package com.ivor.ivormusic.data
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -32,18 +33,10 @@ class BackupProfileDataTest {
     @Test
     fun `every profile-scoped store survives a round trip`() {
         val data = BackupProfileData(
-            subscriptions = """[{"id":"UC1"}]""",
-            subscriptionGroups = """[{"name":"Music"}]""",
-            hiddenVideos = """[{"videoId":"abc"}]""",
-            blockedChannels = """[{"channelId":"UC2"}]""",
-            watchHistory = """[{"videoId":"def"}]""",
-            removedFromHistory = setOf("ghi"),
-            resumePositions = """[{"videoId":"def","positionMs":120000,"durationMs":600000}]""",
             playHistory = """[{"songId":"s1","title":"T","artist":"A","album":"B","timestamp":1,"duration":2}]""",
             likedSongIds = setOf("s1", "s2"),
             likedSongs = """[{"id":"s1","title":"T"}]""",
             searchHistory = "first|second",
-            uploadMutes = setOf("UC3"),
         )
 
         val restored = roundTrip(
@@ -61,7 +54,6 @@ class BackupProfileDataTest {
             BackupProfileData(likedSongIds = setOf("s1")),
             BackupProfileData(likedSongs = "[]"),
             BackupProfileData(searchHistory = "q"),
-            BackupProfileData(uploadMutes = setOf("UC1")),
         ).forEach { assertEquals(false, it.isEmpty) }
     }
 
@@ -81,25 +73,30 @@ class BackupProfileDataTest {
     }
 
     @Test
-    fun `a backup written before resume positions existed reads back without them`() {
-        val legacy = BackupProfileData(
-            watchHistory = """[{"videoId":"def"}]""",
-            removedFromHistory = setOf("ghi"),
-        )
+    fun `legacy accounts keep their profile ids and local history`() {
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { zip ->
+            val entries = mapOf(
+                "manifest.json" to manifest().toJson().toString(),
+                "profiles.json" to """{"activeProfileId":"p1","profiles":[
+                    {"id":"p1","kind":"YOUTUBE","name":"Music","addedAt":7,
+                     "datasyncId":"old-account","pageId":"old-channel","avatarUrl":"old-avatar"}]}""",
+                "profile-data.json" to """{"p1":{"watchHistory":"[]","subscriptions":"[]",
+                    "playHistory":"[]","likedSongIds":["s1"],"searchHistory":"test"},
+                    "retired-only":{"uploadMutes":["old-channel"]}}""",
+            )
+            entries.forEach { (name, data) ->
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(data.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+        }
 
-        val restored = roundTrip(
-            BackupSnapshot(manifest = manifest(), profileData = mapOf("p1" to legacy))
-        )
-
-        assertNotNull(restored)
-        assertNull(restored!!.profileData["p1"]?.resumePositions)
-        assertEquals(legacy, restored.profileData["p1"])
-    }
-
-    @Test
-    fun `resume positions alone are enough to make a profile worth carrying`() {
-        val onlyResume = BackupProfileData(resumePositions = """[{"videoId":"def"}]""")
-        assertEquals(false, onlyResume.isEmpty)
-        assertEquals(true, BackupProfileData().isEmpty)
+        val restored = BackupTransfer.read(ByteArrayInputStream(bytes.toByteArray()))!!
+        assertEquals("p1", restored.activeProfileId)
+        assertEquals(listOf(BackupProfile("p1", "Music", 7L)), restored.profiles)
+        assertEquals(BackupProfileData(playHistory = "[]", likedSongIds = setOf("s1"), searchHistory = "test"),
+            restored.profileData["p1"])
+        assertEquals(setOf("p1"), restored.profileData.keys)
     }
 }

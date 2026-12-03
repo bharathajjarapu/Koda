@@ -123,7 +123,7 @@ private fun LineupHeader(ui: PlayerWidgetUi) {
         Spacer(modifier = GlanceModifier.width(12.dp))
         Column(modifier = GlanceModifier.defaultWeight()) {
             WidgetTitle(
-                ui.snapshot.title ?: widgetString(R.string.app_name),
+                ui.snapshot.title ?: widgetString(R.string.local_app_name),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
             )

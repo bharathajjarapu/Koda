@@ -1,0 +1,15 @@
+{
+  "uniqueId": "fonts.google:montserrat",
+  "artifactVersion": "",
+  "name": "Montserrat",
+  "description": "Montserrat typeface, bundled with the app.",
+  "website": "https://github.com/JulietaUla/Montserrat",
+  "developers": [
+    {
+      "name": "The Montserrat.Git Project Authors"
+    }
+  ],
+  "licenses": [
+    "ofl_montserrat"
+  ]
+}

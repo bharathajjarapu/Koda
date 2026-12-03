@@ -1,0 +1,65 @@
+name: Build Koda Local APKs
+
+on:
+  push:
+    branches: [local-edition]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/local-edition'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: gradle
+
+      - name: Install Android SDK platform
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ]]; then
+            sdkmanager 'platforms;android-37.0'
+          fi
+
+      - name: Test and build
+        id: build
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_BASE64" && -n "$KEYSTORE_PASSWORD" && -n "$KEY_ALIAS" && -n "$KEY_PASSWORD" ]]; then
+            mkdir -p keystore
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > keystore/ivormusic.jks
+            unset KEYSTORE_BASE64
+            ./gradlew testDebugUnitTest assembleRelease
+            echo 'variant=release' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Signing credentials are incomplete. Building debug APKs.'
+            unset KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD
+            ./gradlew testDebugUnitTest assembleDebug
+            echo 'variant=debug' >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: koda-local-${{ steps.build.outputs.variant }}-arm64-v8a
+          path: app/build/outputs/apk/${{ steps.build.outputs.variant }}/*arm64-v8a*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: koda-local-${{ steps.build.outputs.variant }}-universal
+          path: app/build/outputs/apk/${{ steps.build.outputs.variant }}/*universal*.apk
+          if-no-files-found: error
+          retention-days: 14

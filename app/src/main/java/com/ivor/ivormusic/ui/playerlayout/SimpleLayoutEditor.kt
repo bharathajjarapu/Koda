@@ -103,12 +103,12 @@ import com.ivor.ivormusic.data.playerlayout.LayoutPreset
 import com.ivor.ivormusic.data.playerlayout.PlayerLayout
 import com.ivor.ivormusic.data.playerlayout.PlayerLayoutPresets
 import com.ivor.ivormusic.data.playerlayout.PlayerLayoutStore
+import com.ivor.ivormusic.ui.player.withLocalActions
 import com.ivor.ivormusic.data.playerlayout.SnapRect
 import com.ivor.ivormusic.ui.player.CustomPlayerCanvas
 import com.ivor.ivormusic.ui.player.LayoutBlockPreview
 import com.ivor.ivormusic.ui.player.LayoutBlocks
 import com.ivor.ivormusic.ui.player.LayoutHost
-import com.ivor.ivormusic.ui.player.LocalMotionArtwork
 import com.ivor.ivormusic.ui.player.LocalPlayerMiniature
 import com.ivor.ivormusic.ui.player.PlayerViewModel
 import com.ivor.ivormusic.ui.player.areaInsetsPx
@@ -157,7 +157,7 @@ internal fun SimpleLayoutEditor(
     val edit = request as? LayoutEditorRequest.Edit
     val new = request as? LayoutEditorRequest.New
     val existing = remember(request) {
-        edit?.let { e -> store.layouts.value.firstOrNull { it.id == e.layoutId } }
+        edit?.let { e -> store.layouts.value.firstOrNull { it.id == e.layoutId }?.withLocalActions() }
     }
     val startPreset = new?.preset ?: LayoutPreset.CLASSIC
     val presetNames = LayoutPreset.entries.associateWith { it.label() }
@@ -215,7 +215,7 @@ internal fun SimpleLayoutEditor(
 
     val playerScheme = rememberArtworkColorScheme(
         enabled = artworkColors,
-        albumArtUri = song?.albumArtUri?.toString() ?: song?.thumbnailUrl,
+        albumArtUri = song?.albumArtUri?.toString(),
         base = MaterialTheme.colorScheme
     )
     val host = remember(viewModel) {
@@ -335,7 +335,6 @@ internal fun SimpleLayoutEditor(
                         ) {
                             MaterialTheme(colorScheme = playerScheme) {
                                 CompositionLocalProvider(
-                                    LocalMotionArtwork provides null,
                                     LocalPlayerMiniature provides true,
                                 ) {
                                     CustomPlayerCanvas(
@@ -810,7 +809,6 @@ private fun PartTile(
                 ) {
                     CompositionLocalProvider(
                         LocalPlayerMiniature provides true,
-                        LocalMotionArtwork provides null,
                     ) {
                         LayoutBlocks(blocks = normalized, safeArea = PaddingValues(0.dp)) { block ->
                             LayoutBlockPreview(block = block, host = host, ink = ink)

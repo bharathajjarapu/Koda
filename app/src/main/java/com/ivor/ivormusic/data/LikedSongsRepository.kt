@@ -15,15 +15,13 @@ import java.io.File
  * Manages liked songs persistence.
  *
  * - Song IDs live in SharedPreferences (fast lookup, backwards compatible).
- * - Full [Song] metadata lives in a JSON file, so liked YouTube songs can be
- *   shown in the Library even without a YouTube login.
+ * - Full [Song] metadata lives in a JSON file for Library display.
  * - State is held in companion-level flows shared across instances: several
  *   ViewModels construct their own repository, and a like toggled in the
  *   player must be visible to the Library immediately.
  *
  * **Scoped per profile** (September 2026), with the listening and search
- * history: likes are taste - they weight the signed-out recommendations and
- * fill Liked Songs - and one profile's are not another's. The profile active
+ * history. The profile active
  * when this shipped kept the existing ids and file (see
  * [ProfileManager.historyOwnerProfileId]). Because the state is process-wide,
  * a switch has to push the new profile's likes through it
@@ -88,7 +86,7 @@ class LikedSongsRepository(context: Context) {
         }
     }
 
-    /** IDs of all liked songs (local and YouTube). */
+    /** IDs of all stored likes, including legacy entries. */
     val likedSongIds: StateFlow<Set<String>> = _likedSongIds.asStateFlow()
 
     /** Full metadata for liked songs, newest like first. */

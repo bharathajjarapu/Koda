@@ -215,8 +215,7 @@ internal class PlaybackSessionCheckpoints(
 
         /**
          * How long a queue edit waits before the session is saved. Coalesces a
-         * drag across several rows, and the burst of source replacements
-         * prefetching makes, into one write.
+         * drag across several rows into one write.
          */
         const val DEBOUNCE_MS = 1_500L
     }

@@ -58,10 +58,7 @@ internal fun CanvasField(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    // The cover as SongArtwork resolves it. ChromaticMistBackground is fed
-    // highResThumbnailUrl instead, which is null for every device-library song, and
-    // it answers a null model with a flat rectangle - that is the white background.
-    val model: Any? = song?.thumbnailUrl ?: song?.albumArtUri
+    val model = song?.albumArtUri
 
     var sampled by remember { mutableStateOf<FieldColors?>(null) }
     LaunchedEffect(model) {

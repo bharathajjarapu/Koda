@@ -6,7 +6,6 @@ import com.ivor.ivormusic.R
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -57,12 +55,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ivor.ivormusic.BuildConfig
 import com.ivor.ivormusic.data.CrashReporter
 import com.ivor.ivormusic.data.DiagnosticsCollector
 import com.ivor.ivormusic.data.ThemePreferences
@@ -74,14 +70,7 @@ import com.ivor.ivormusic.util.KLog
 import kotlinx.coroutines.launch
 
 /**
- * The bug reporter: one screen that builds the whole report in front of the
- * user, shows exactly what will be copied, and hands it off to wherever they
- * want to take it.
- *
- * Nothing leaves the device by itself. Every section has a visible switch,
- * the preview below is byte-for-byte what lands on the clipboard, and the
- * three actions all copy first and only then open Telegram or GitHub - so the
- * report survives even when neither app is installed or the paste fails.
+ * Previews the local report before it is copied or opened in the share sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -136,7 +125,7 @@ fun ReportBugScreen(onBack: () -> Unit) {
         append(KLog.render(filteredEntries(), header = "[Recent logs (${filteredEntries().size})]"))
     }
 
-    fun copyAnd(reportText: String, then: (() -> Unit)? = null) {
+    fun copyReport(reportText: String) {
         val clipboard =
             context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("Koda bug report", reportText))
@@ -144,7 +133,6 @@ fun ReportBugScreen(onBack: () -> Unit) {
             CrashReporter.clearPendingCrash(context)
             crashConsumed = true
         }
-        then?.invoke()
         scope.launch {
             snackbarHostState.showSnackbar(context.getString(R.string.rb_copied))
         }
@@ -335,7 +323,7 @@ fun ReportBugScreen(onBack: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val report = buildReport()
                     Button(
-                        onClick = { copyAnd(report) },
+                        onClick = { copyReport(report) },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Rounded.ContentCopy, contentDescription = null)
@@ -344,38 +332,16 @@ fun ReportBugScreen(onBack: () -> Unit) {
                     }
                     FilledTonalButton(
                         onClick = {
-                            copyAnd(report) {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/ivorisnoob_chat"))
-                                    )
-                                }
-                            }
+                            val intent = Intent(Intent.ACTION_SEND)
+                                .setType("text/plain")
+                                .putExtra(Intent.EXTRA_TEXT, report)
+                            context.startActivity(Intent.createChooser(intent, null))
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.rb_open_telegram))
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            copyAnd(report) {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(
-                                            Intent.ACTION_VIEW,
-                                            Uri.parse("https://github.com/${BuildConfig.GITHUB_REPO}/issues/new")
-                                        )
-                                    )
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.rb_open_github))
+                        Text(stringResource(R.string.action_share))
                     }
                     Text(
                         text = stringResource(R.string.rb_privacy_note),

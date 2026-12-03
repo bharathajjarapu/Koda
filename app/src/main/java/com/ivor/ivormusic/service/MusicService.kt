@@ -5,7 +5,6 @@ import com.ivor.ivormusic.util.KLog
 
 import android.app.PendingIntent
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -18,13 +17,12 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
@@ -37,10 +35,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.ivor.ivormusic.MainActivity
 import android.media.audiofx.AudioEffect
-import com.ivor.ivormusic.data.CacheManager
-import com.ivor.ivormusic.data.DownloadRepository
 import com.ivor.ivormusic.data.AudioProfileStore
-import com.ivor.ivormusic.data.TrackLoudnessStore
 import com.ivor.ivormusic.data.LikedSongsRepository
 import com.ivor.ivormusic.data.MusicQueueItem
 import com.ivor.ivormusic.data.arrangedBy
@@ -48,18 +43,14 @@ import com.ivor.ivormusic.data.PlaybackSessionRepository
 import com.ivor.ivormusic.data.SongRepository
 import com.ivor.ivormusic.data.StatsRepository
 import com.ivor.ivormusic.data.ThemePreferences
-import com.ivor.ivormusic.data.YouTubeRepository
 import com.ivor.ivormusic.widget.PlayerWidgetStore
 import com.ivor.ivormusic.widget.PlayerWidgets
 import com.ivor.ivormusic.widget.toWidgetSnapshot
-import com.ivor.ivormusic.presence.DiscordPresenceManager
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -94,8 +85,6 @@ class MusicService : MediaLibraryService() {
     // Pinned at player creation and broadcast so external equalizer apps can
     // attach to Koda's playback
     private var audioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
-    private lateinit var youtubeRepository: YouTubeRepository
-    private lateinit var downloadRepository: DownloadRepository
     private lateinit var themePreferences: ThemePreferences
     private lateinit var audioProfileStore: AudioProfileStore
     private val likedSongsRepository by lazy { LikedSongsRepository(this) }
@@ -112,15 +101,12 @@ class MusicService : MediaLibraryService() {
     // Each owns one part of what the service does; the service wires them to
     // the player and the session. Those that launch work are built on first
     // use, from the scopes above, after onCreate has set up what they read.
-    // The browse tree and the resolver are plain fields, which tests replace.
 
     /** See [MusicBrowseTree]. */
     private val browseTree = MusicBrowseTree(
         context = this,
         mainScope = serviceScope,
         ioScope = resolveScope,
-        youtube = { youtubeRepository },
-        downloadedSongs = { downloadRepository.downloadedSongs.value },
         likedSongs = { likedSongsRepository.likedSongs.value },
         statsRepository = { statsRepository },
         songRepository = { songRepository },
@@ -130,32 +116,12 @@ class MusicService : MediaLibraryService() {
         },
     )
 
-    /** See [MusicStreamResolver]. */
-    private val streamResolver = MusicStreamResolver(
-        resolveScope = resolveScope,
-        youtube = { youtubeRepository },
-        downloadedSongs = { downloadRepository.downloadedSongs.value },
-        cacheEnabled = { isCacheEnabled },
-        cachedSong = { browseTree.cachedSong(it) },
-    )
-
-    /** See [StreamCacheWarmer]. */
-    private val streamWarmer by lazy {
-        StreamCacheWarmer(
-            context = this,
-            ioScope = resolveScope,
-            cacheFactory = { cacheDataSourceFactory },
-            cacheEnabled = { isCacheEnabled },
-        )
-    }
-
     /** See [AutoMixProfiling]. */
     private val autoMixProfiling by lazy {
         AutoMixProfiling(
             context = this,
             ioScope = resolveScope,
             store = { audioProfileStore },
-            cacheFactory = { cacheDataSourceFactory },
             enabled = { isCrossfadeEnabled && isAutoMixEnabled },
         )
     }
@@ -163,11 +129,7 @@ class MusicService : MediaLibraryService() {
     /** See [PlaybackRecovery]. */
     private val playbackRecovery by lazy {
         PlaybackRecovery(
-            scope = serviceScope,
             player = { player },
-            resolver = { streamResolver },
-            youtube = { youtubeRepository },
-            forgetWarmed = { streamWarmer.clear() },
             announce = ::announcePlaybackFailure,
         )
     }
@@ -228,7 +190,6 @@ class MusicService : MediaLibraryService() {
                     stopAtEndOfSong = sleepTimer.endOfTrack,
                 )
             },
-            prefetch = ::prefetchUpcomingSongs,
         )
     }
 
@@ -244,34 +205,10 @@ class MusicService : MediaLibraryService() {
         )
     }
 
-    // --- State & Cache ---
-
-    // The disk cache the player reads through, shared with the warmer and the
-    // profiler so all three write and read under the same keys.
-    private var cacheDataSourceFactory: androidx.media3.datasource.cache.CacheDataSource.Factory? = null
-
-    private val prefetchingOccurrences = java.util.concurrent.ConcurrentHashMap.newKeySet<Any>()
-
     // --- Configuration ---
     private var isCrossfadeEnabled = true
     private var isAutoMixEnabled = true
     private var crossfadeDurationMs = 3000L
-    private var isNormalizeVolumeEnabled = true
-
-    /**
-     * The current track's loudness correction, as a linear volume scalar.
-     *
-     * **Every volume the service sets is this times a curve, never a bare
-     * 1.0.** `player.volume` has one field and two jobs - the correction, which
-     * holds for a whole track, and the fades, which move within it - so the
-     * moment normalisation exists, "full volume" stops meaning 1.0 and starts
-     * meaning this. A ramp that ends at 1.0 would undo the correction at the
-     * exact moment the next track starts, which is the one moment it is for.
-     */
-    @Volatile private var trackGain = 1f
-    // Read on the playback data-source hot path (every open()), so it's a
-    // volatile field fed by the preference flow instead of a prefs read.
-    @Volatile private var isCacheEnabled = true
     private var fadeVolumeJob: Job? = null
     private var playbackRepeatMode = Player.REPEAT_MODE_OFF
 
@@ -307,10 +244,7 @@ class MusicService : MediaLibraryService() {
          * rather than re-hearing yesterday's first half. [judgement]
          */
         private const val RECENT_PLAY_WINDOW_MS = 3L * 24 * 60 * 60 * 1000
-        private const val PREFETCH_AHEAD_COUNT = 3
-
-        private const val PLACEHOLDER_PREFIX = MusicStreamResolver.PLACEHOLDER_PREFIX
-        private const val CACHED_PREFIX = MusicStreamResolver.CACHED_PREFIX
+        private const val PROFILE_AHEAD_COUNT = 3
 
         /**
          * The short ramp a manual skip and a non-overlapped advance get.
@@ -334,8 +268,6 @@ class MusicService : MediaLibraryService() {
         const val FAILURE_SKIPPED = "skipped"
         /** Nothing left to skip to, so playback stopped. */
         const val FAILURE_STOPPED = "stopped"
-        /** YouTube's bot check refused it; the player stays on the song. */
-        const val FAILURE_REFUSED = "refused"
 
         // --- Sleep timer: the contract with PlayerViewModel ---
 
@@ -375,14 +307,6 @@ class MusicService : MediaLibraryService() {
         /** The media notification's heart: like or unlike the playing song. */
         const val CMD_TOGGLE_LIKE = "com.ivor.ivormusic.TOGGLE_LIKE"
 
-        /**
-         * Ask YouTube for the playing song's stream again and swap it in where
-         * it was. Answers RESULT_ERROR_IO when no new stream arrived in time,
-         * RESULT_ERROR_NOT_SUPPORTED for a file on this device.
-         */
-        const val CMD_REFRESH_STREAM = "com.ivor.ivormusic.REFRESH_STREAM"
-        const val EXTRA_SONG_SOURCE = "com.ivor.ivormusic.SONG_SOURCE"
-
         /** Session-extras keys the timer state is published under. */
         const val EXTRA_SLEEP_TIMER_ENDS_AT = "sleep_timer_ends_at"
         const val EXTRA_SLEEP_TIMER_END_OF_TRACK = "sleep_timer_end_of_track"
@@ -399,13 +323,6 @@ class MusicService : MediaLibraryService() {
 
         // 1. Initialize Dependencies
         themePreferences = ThemePreferences(this)
-        isCacheEnabled = themePreferences.cacheEnabled.value
-        // Initialize the cache directly at the persisted size instead of the
-        // default; the size and toggle stay live via observePreferences().
-        CacheManager.initialize(this, themePreferences.maxCacheSizeMb.value)
-        CacheManager.removeLegacyVideoEntries()
-        youtubeRepository = YouTubeRepository(this)
-        downloadRepository = DownloadRepository.getInstance(this)
         audioProfileStore = AudioProfileStore(this)
 
         // 2. Setup Notifications & Live Updates
@@ -433,32 +350,13 @@ class MusicService : MediaLibraryService() {
         // 5. Initialize Session
         initializeSession()
 
-        // 6. Warm the visitorData token so the first stream resolution of a
-        // session doesn't pay for the mint on its critical path. Music-first
-        // sessions (and Android Auto) never construct VideoPlayerViewModel,
-        // which was the only other place that prefetched it.
-        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-            resolveScope.launch { youtubeRepository.prefetchVisitorData() }
-        }
         resolveScope.launch { audioProfileStore.warm() }
 
         // 7. React to the user switching profile.
         observeProfileSwitches()
     }
 
-    /**
-     * Drop this service's account-derived state when the active profile changes.
-     *
-     * The service is a second process-level holder of everything an account
-     * switch invalidates: its own YouTubeRepository, its own visitorData
-     * prefetch, and - the part that is actually visible - a five-minute cache of
-     * the account's recommendations and playlists that it serves to the media
-     * browser. Left alone, Android Auto and any other browser client would list
-     * one account's playlists while the app is signed into another.
-     *
-     * There is no DI, so the service watches the process-wide profile id the
-     * same way the ViewModels do.
-     */
+    /** Refresh profile-scoped browse rows and shuffle history. */
     private fun observeProfileSwitches() {
         serviceScope.launch {
             com.ivor.ivormusic.data.ProfileManager(applicationContext)
@@ -467,17 +365,11 @@ class MusicService : MediaLibraryService() {
                 .distinctUntilChanged()
                 .collect {
                     browseTree.invalidate()
-                    youtubeRepository.clearSessionScopedInstanceCaches()
 
-                    // Playback deliberately continues - the queue's streams are
-                    // already resolved and killing someone's music because they
-                    // checked another account would be a bad trade - but the
-                    // browse tree has to be told it is stale, or a client that
-                    // is already sitting on the old list never re-asks.
+                    // Clients already browsing a category need to re-request its rows.
                     runCatching {
                         mediaLibrarySession?.let { session ->
                             session.connectedControllers.forEach { controller ->
-                                session.notifyChildrenChanged(controller, "RECOMMENDED", 0, null)
                                 session.notifyChildrenChanged(controller, "PLAYLISTS", 0, null)
                                 // Likes and listening history are per profile too.
                                 session.notifyChildrenChanged(controller, "LIKED", 0, null)
@@ -485,10 +377,6 @@ class MusicService : MediaLibraryService() {
                             }
                         }
                     }.onFailure { KLog.w(TAG, "notifyChildrenChanged after profile switch failed", it) }
-
-                    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                        resolveScope.launch { youtubeRepository.prefetchVisitorData() }
-                    }
 
                     // Listening history is per profile, and a fresh-first
                     // shuffle plays last what this profile heard recently.
@@ -528,7 +416,6 @@ class MusicService : MediaLibraryService() {
         // nothing else would ever correct a playing flag left behind here.
         runCatching { PlayerWidgetStore.markStopped(this) }
         runCatching { PlayerWidgets.pushAll(this) }
-        runCatching { DiscordPresenceManager.onServiceStopped() }
         fadeVolumeJob?.cancel()
         progressTicker.stop()
         automaticCrossfades.stop()
@@ -539,8 +426,6 @@ class MusicService : MediaLibraryService() {
         // the last moment the player can still be read.
         sessionCheckpoints.writeFinal()
         if (listeningRecorderLazy.isInitialized()) listeningRecorder.flushFinal()
-        // Cancel the scopes themselves — they host the preference collectors and
-        // any in-flight resolutions, which would otherwise outlive the service.
         serviceScope.cancel()
         resolveScope.cancel()
         musicProgressLiveUpdate?.hide()
@@ -556,9 +441,6 @@ class MusicService : MediaLibraryService() {
             release()
             mediaLibrarySession = null
         }
-        streamResolver.clear()
-        playbackRecovery.clear()
-        streamWarmer.clear()
         super.onDestroy()
     }
 
@@ -619,14 +501,6 @@ class MusicService : MediaLibraryService() {
     // --- Initialization ---
 
     private fun initializePlayer() {
-        // Custom LoadControl: near-instant starts + whole-song read-ahead.
-        // Playback begins once only 0.5s is buffered, then ExoPlayer keeps
-        // loading up to 5 minutes ahead (min == max so the buffer is topped up
-        // continuously instead of sawtoothing between the two). Since streams
-        // flow through CacheDataSource, this means most songs are fully on
-        // disk shortly after they start playing. Audio bitrates keep 5 minutes
-        // of samples at a few MB of RAM, so time thresholds can safely win
-        // over size ones.
         // A LoadControl is stateful and may belong to only one playback
         // thread. Crossfade owns two ExoPlayers, so the factory must build one
         // per player rather than sharing a single instance between them.
@@ -642,73 +516,7 @@ class MusicService : MediaLibraryService() {
                 .build()
         }
 
-        // SMART DATA SOURCE FACTORY
-        // Logic: Use CacheDataSource for network (http/https), but use valid DefaultDataSource for local files (content/file).
-        // This prevents the cache from trying to grasp local content which causes playback failures on some devices.
-        
-        // Per-URL User-Agent — googlevideo URLs are tagged with their issuing
-        // client (?c=IOS, ?c=TVHTML5_SIMPLY_EMBEDDED, ...) and YouTube answers
-        // 403 if the playback UA doesn't match. CacheManager.createPerClientHttpFactory()
-        // picks the UA per request.
-        val defaultDataSourceFactory = DefaultDataSource.Factory(this, CacheManager.createPerClientHttpFactory(this))
-        // Null when cache init failed — playback then always goes direct.
-        val cacheDataSourceFactory = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-            null
-        } else {
-            CacheManager.createCacheDataSourceFactory(this, null)
-        }
-        this.cacheDataSourceFactory = cacheDataSourceFactory
-        val readOnlyCacheFactory = CacheManager.createCacheDataSourceFactory(this, writeEnabled = false)
-
-        val smartDataSourceFactory = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) deviceDataSourceFactory() else DataSource.Factory {
-            val defaultSource = defaultDataSourceFactory.createDataSource()
-            val cacheSource = cacheDataSourceFactory?.createDataSource()
-            val readOnlyCacheSource = readOnlyCacheFactory?.createDataSource()
-
-            object : DataSource {
-                private var currentSource: DataSource? = null
-
-                override fun addTransferListener(transferListener: TransferListener) {
-                    defaultSource.addTransferListener(transferListener)
-                    cacheSource?.addTransferListener(transferListener)
-                    readOnlyCacheSource?.addTransferListener(transferListener)
-                }
-
-                override fun open(dataSpec: DataSpec): Long {
-                    val scheme = dataSpec.uri.scheme
-                    val isNetwork = scheme == "http" || scheme == "https"
-
-                    // Route to cache only for network requests, and only while
-                    // the user's cache setting is on (checked per open() so a
-                    // toggle applies to the very next stream, no restart).
-                    currentSource = if (isNetwork && isCacheEnabled && cacheSource != null) {
-                        cacheSource
-                    } else if (isNetwork) {
-                        readOnlyCacheSource ?: defaultSource
-                    } else {
-                        defaultSource
-                    }
-                    return currentSource!!.open(dataSpec)
-                }
-
-                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-                    return currentSource?.read(buffer, offset, length) ?: 0
-                }
-
-                override fun getUri(): Uri? {
-                    return currentSource?.uri
-                }
-
-                override fun getResponseHeaders(): Map<String, List<String>> {
-                    return currentSource?.responseHeaders ?: emptyMap()
-                }
-
-                override fun close() {
-                    currentSource?.close()
-                    currentSource = null
-                }
-            }
-        }
+        val dataSourceFactory = deviceDataSourceFactory()
 
         // Built twice, identically. `handleAudioFocus = false` on both is
         // load-bearing: two players each managing their own focus are two
@@ -741,7 +549,7 @@ class MusicService : MediaLibraryService() {
             ExoPlayer.Builder(this)
                 .setRenderersFactory(renderersFactory)
                 .setMediaSourceFactory(
-                    DefaultMediaSourceFactory(this).setDataSourceFactory(smartDataSourceFactory)
+                    ProgressiveMediaSource.Factory(dataSourceFactory)
                 )
                 .setLoadControl(buildLoadControl())
                 .setAudioAttributes(AudioAttributes.DEFAULT, false)
@@ -754,7 +562,7 @@ class MusicService : MediaLibraryService() {
             scope = serviceScope,
             playerFactory = buildPlayer,
             onActiveChanged = { newActive -> onEngineSwapped(newActive) },
-            gainFor = { p -> gainForPlayer(p) },
+            gainFor = { 1f },
             setFilterSweep = { p, amount -> transitionFilters[p]?.setSweep(amount) },
             setEcho = { p, amount, delayMs -> transitionFilters[p]?.setEcho(amount, delayMs) },
         )
@@ -825,13 +633,11 @@ class MusicService : MediaLibraryService() {
             .setSessionActivity(sessionIntent)
             .setPeriodicPositionUpdateEnabled(false)
             .apply {
-                if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                    val bitmapLoader = DataSourceBitmapLoader.Builder(this@MusicService)
-                        .setDataSourceFactory(deviceDataSourceFactory())
-                        .setMaximumOutputDimension(MediaSession.getBitmapDimensionLimit(this@MusicService) * 2 - 1)
-                        .build()
-                    setBitmapLoader(bitmapLoader)
-                }
+                val bitmapLoader = DataSourceBitmapLoader.Builder(this@MusicService)
+                    .setDataSourceFactory(deviceDataSourceFactory())
+                    .setMaximumOutputDimension(MediaSession.getBitmapDimensionLimit(this@MusicService) * 2 - 1)
+                    .build()
+                setBitmapLoader(bitmapLoader)
             }
             .build()
         refreshMediaButtons()
@@ -897,10 +703,6 @@ class MusicService : MediaLibraryService() {
         }
     }
 
-    /**
-     * The whole song goes to the store, not only its id: the Library's Liked
-     * Songs list draws YouTube songs from that metadata when signed out.
-     */
     private fun toggleCurrentSongLike(player: Player) {
         val song = player.currentMediaItem?.toQueueSong() ?: return
         likedSongsRepository.toggleLike(song)
@@ -927,49 +729,6 @@ class MusicService : MediaLibraryService() {
         engine.setRepeatMode(playbackRepeatMode)
     }
 
-    // Null until Last.fm might be enabled. Building the repository opens an
-    // encrypted store - a keystore round trip - which nobody with Last.fm off
-    // should pay at service start, and which never belongs on the main thread.
-    private var lastFmTracker: LastFmPlaybackTracker? = null
-    private var lastFmTrackerLoad: Job? = null
-
-    /**
-     * Builds the repository off the main thread, then hands the tracker back
-     * on it, since sampling reads the player. A failure is logged and not
-     * retried for this service's lifetime: the job stays set, so the loop does
-     * not rebuild every 250ms.
-     */
-    private suspend fun loadLastFmTracker() {
-        try {
-            val repository = withContext(Dispatchers.IO) {
-                com.ivor.ivormusic.data.LastFmRepository.get(applicationContext)
-            }
-            lastFmTracker = LastFmPlaybackTracker(repository)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            KLog.e(TAG, "Last.fm tracker unavailable", e)
-        }
-    }
-
-    // ListenBrainz, built the same lazy way and for the same reason. The two
-    // integrations are independent: either can be on with the other off.
-    private var listenBrainzTracker: ListenBrainzPlaybackTracker? = null
-    private var listenBrainzTrackerLoad: Job? = null
-
-    private suspend fun loadListenBrainzTracker() {
-        try {
-            val repository = withContext(Dispatchers.IO) {
-                com.ivor.ivormusic.data.ListenBrainzRepository.get(applicationContext)
-            }
-            listenBrainzTracker = ListenBrainzPlaybackTracker(repository)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            KLog.e(TAG, "ListenBrainz tracker unavailable", e)
-        }
-    }
-
     private fun observePreferences() {
         serviceScope.launch {
             while (isActive) {
@@ -978,22 +737,6 @@ class MusicService : MediaLibraryService() {
                     // route playback came in by and whether or not the app's
                     // screen is alive.
                     listeningRecorder.sample(player)
-                    val tracker = lastFmTracker
-                    if (tracker != null) {
-                        tracker.sample(player)
-                    } else if (lastFmTrackerLoad == null &&
-                        com.ivor.ivormusic.data.LastFmRepository.mayBeEnabled(this@MusicService)
-                    ) {
-                        lastFmTrackerLoad = launch { loadLastFmTracker() }
-                    }
-                    val listenBrainz = listenBrainzTracker
-                    if (listenBrainz != null) {
-                        listenBrainz.sample(player)
-                    } else if (listenBrainzTrackerLoad == null &&
-                        com.ivor.ivormusic.data.ListenBrainzRepository.mayBeEnabled(this@MusicService)
-                    ) {
-                        listenBrainzTrackerLoad = launch { loadListenBrainzTracker() }
-                    }
                 }
                 delay(250)
             }
@@ -1031,23 +774,8 @@ class MusicService : MediaLibraryService() {
                 crossfadeDurationMs = it.toLong()
             }
         }
-        serviceScope.launch { themePreferences.cacheEnabled.collect { isCacheEnabled = it } }
         serviceScope.launch {
-            WaveformSampler(this@MusicService, themePreferences.waveformSeekBar, { player }, { isCacheEnabled }).run()
-        }
-        serviceScope.launch {
-            themePreferences.normalizeVolume.collect { enabled ->
-                isNormalizeVolumeEnabled = enabled
-                // Apply to what is already playing rather than waiting for the
-                // next track: the setting is judged by ear, and a toggle that
-                // does nothing until the song changes reads as broken.
-                refreshTrackGain(applyNow = true)
-            }
-        }
-        serviceScope.launch {
-            themePreferences.maxCacheSizeMb.collect { sizeMb ->
-                CacheManager.setMaxCacheSize(this@MusicService, sizeMb)
-            }
+            WaveformSampler(this@MusicService, themePreferences.waveformSeekBar) { player }.run()
         }
         // Both Live Update surfaces read the preference fresh when they build,
         // so this only has to nudge them when it flips: drop the progress chip
@@ -1118,36 +846,20 @@ class MusicService : MediaLibraryService() {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             super.onMediaItemTransition(mediaItem, reason)
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
-                lastFmTracker?.reset()
-                listenBrainzTracker?.reset()
                 // Repeat-one comes back round as the same occurrence; each pass
                 // is a play of its own.
                 listeningRecorder.restart()
             }
             automaticCrossfades.forgetAttempt()
             refreshMediaButtons()
-            // Arriving at a song - an advance, a skip, a seek back to it - gives
-            // it a fresh recovery allowance. Not a playlist change: that is also
-            // what replacing a failed song's source reports, and resetting there
-            // would retry it forever.
-            if (mediaItem != null && reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
-                playbackRecovery.resetAllowance(mediaItem)
-            }
             mediaItem?.mediaId?.let {
-                com.ivor.ivormusic.data.YouTubeRequestLedger.begin("song $it")
                 // Heard now, so a shuffle built later in this session puts it
                 // back. Not gated on incognito: nothing is recorded, it only
                 // steers this process's own shuffles.
                 if (it.isNotBlank()) recentSongIds += it
             }
 
-            // 1. Loudness correction for the new track, before anything sets a
-            // volume. It may still be unknown here - an unresolved song has not
-            // called /player yet - so STATE_READY refreshes it again once the
-            // real URI is in place.
-            refreshTrackGain(applyNow = false)
-
-            // 1b. Any change of the current item invalidates a transition
+            // Any change of the current item invalidates a transition
             // that is already in flight, so drop it whatever moved us here.
             // The engine's own swap never reaches this callback - the incoming
             // player is handed its item directly rather than advancing into it
@@ -1165,24 +877,15 @@ class MusicService : MediaLibraryService() {
             // Also retire a post-swap tempo release, which outlives isFading.
             engine.cancelTransition()
 
-            // 2. Volume for the new track. An automatic advance that reaches
-            // here is one the engine did *not* overlap - crossfade off, an
-            // unresolved next item or repeat-one. Off means literally off: no
-            // overlap and no fade-in on either automatic or manual changes.
+            // An advance that reaches this listener did not overlap.
             if (!isCrossfadeEnabled || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
                 fadeVolumeJob?.cancel()
-                player.volume = trackGain * engine.duckGain
+                player.volume = engine.duckGain
             } else {
                 performSkipFadeIn()
             }
 
-            // 2. Critical: Check validity of CURRENT item
-            if (mediaItem != null) {
-                validateAndPlayCurrentItem(mediaItem)
-            }
-
-            // 3. Robust Prefetching of FUTURE items
-            prefetchUpcomingSongs()
+            profileUpcomingSongs()
 
             sessionCheckpoints.checkpoint()
         }
@@ -1190,19 +893,10 @@ class MusicService : MediaLibraryService() {
         override fun onPlaybackStateChanged(playbackState: Int) {
             super.onPlaybackStateChanged(playbackState)
 
-            // Start prefetching as soon as we are ready
             if (playbackState == Player.STATE_READY) {
-                // The current song plays — give it back its full retry budget
-                // so one bad stretch (expired URL, network blip) months of
-                // uptime ago can't permanently blacklist it.
-                player.currentMediaItem?.let(playbackRecovery::resetAllowance)
-                // Resolution happens after the transition, so this is the first
-                // point at which a first-play song's loudness is known. Applied
-                // only when no fade is running, so a crossfade-in keeps the
-                // volume it is ramping.
-                refreshTrackGain(applyNow = true)
+                playbackRecovery.onPlayed()
                 player.currentMediaItem?.let { autoMixProfiling.profile(it, player.duration) }
-                prefetchUpcomingSongs()
+                profileUpcomingSongs()
             }
 
             // Android 16 Live Update: dismiss when playback ends or returns to idle so
@@ -1303,129 +997,30 @@ class MusicService : MediaLibraryService() {
 
         override fun onPlayerError(error: PlaybackException) {
             KLog.e(TAG, "Player Error: ${error.errorCodeName}", error)
-            playbackRecovery.onError(error)
+            playbackRecovery.onError()
         }
     }
 
-    // --- Logic 1: Validation & Playback execution ---
-
-    private fun validateAndPlayCurrentItem(mediaItem: MediaItem) {
-        val uri = mediaItem.localConfiguration?.uri
-        val videoId = mediaItem.mediaId
-
-        if (isPlaceholder(uri)) {
-            KLog.w(TAG, "Validation: Hit placeholder for $videoId. Resolving...")
-
-            // Launch resolution main-safe
-            serviceScope.launch {
-                // Get the deduplicated future (reuses existing if prefetch started it)
-                val deferred = streamResolver.resolve(mediaItem)
-
-                try {
-                    val resolvedItem = streamResolver.bind(mediaItem, deferred.await())
-
-                    // Apply if still current
-                    if (player.currentMediaItem?.isSameQueueItemAs(mediaItem) == true &&
-                        isPlaceholder(player.currentMediaItem?.localConfiguration?.uri)
-                    ) {
-                        // Prefetch may have already applied this shared result.
-                        // Only the still-unresolved occurrence needs replacing.
-                        KLog.i(TAG, "Validation: Applied resolved item for $videoId")
-                        player.replaceMusicSource(player.currentMediaItemIndex, resolvedItem)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    KLog.e(TAG, "Validation: Resolution failed for $videoId", e)
-                }
-            }
-        } else {
-            KLog.d(TAG, "Validation: Playing valid URI for $videoId")
-        }
-    }
-
-    // --- Logic 2: Robust Prefetching ---
-
-    private fun prefetchUpcomingSongs() {
-        if (!ThemePreferences.isPlaybackPreloadEnabled(this)) return
-        // Up to three full resolutions for songs not yet reached, each of which
-        // the bot check would refuse the same way. The song the user is on
-        // still resolves through validateAndPlayCurrentItem.
-        if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && YouTubeRepository.isBotCheckVerdictActive()) return
+    private fun profileUpcomingSongs() {
+        if (!isCrossfadeEnabled || !isAutoMixEnabled) return
         val currentIndex = player.currentMediaItemIndex
         if (currentIndex == C.INDEX_UNSET) return
 
         // The first entry must be the player's real next item. Under repeat
-        // that can be the top of the queue rather than currentIndex + 1, and
-        // resolving only the rows below would leave it a placeholder until
-        // the outgoing song has already ended.
+        // that can be the top of the queue rather than currentIndex + 1.
         val targetIndices = linkedSetOf<Int>()
         player.getNextMediaItemIndex()
             .takeIf { it != C.INDEX_UNSET }
             ?.let(targetIndices::add)
-        for (i in 1..PREFETCH_AHEAD_COUNT) {
+        for (i in 1..PROFILE_AHEAD_COUNT) {
             val targetIndex = currentIndex + i
             if (targetIndex >= player.mediaItemCount) break
             targetIndices.add(targetIndex)
         }
 
-        targetIndices.take(PREFETCH_AHEAD_COUNT).forEachIndexed { offset, targetIndex ->
-            val item = player.getMediaItemAt(targetIndex)
-            val uri = item.localConfiguration?.uri
-            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                if (uri.isDeviceMediaUri()) autoMixProfiling.profile(item)
-                return@forEachIndexed
-            }
-
-            if (isPlaceholder(uri)) {
-                // Resolution is shared by song; applying and warming belong
-                // to each occurrence. An old queue must not suppress a new one.
-                val occurrence = item.queueItemId ?: item
-                if (!prefetchingOccurrences.add(occurrence)) return@forEachIndexed
-                serviceScope.launch {
-                    try {
-                        val deferred = streamResolver.resolve(item)
-                        val resolvedItem = streamResolver.bind(item, deferred.await())
-                        
-                        // Update player if item is still there
-                        if (targetIndex < player.mediaItemCount &&
-                            player.getMediaItemAt(targetIndex).isSameQueueItemAs(item) &&
-                            isPlaceholder(player.getMediaItemAt(targetIndex).localConfiguration?.uri)
-                        ) {
-                            KLog.d(
-                                TAG,
-                                "Prefetch: Updated ${if (offset == 0) "actual next" else "+${offset + 1}"} " +
-                                    "(${item.mediaId})"
-                            )
-                            player.replaceMusicSource(targetIndex, resolvedItem)
-                            streamWarmer.warm(item.mediaId, resolvedItem.localConfiguration?.uri)
-                            autoMixProfiling.profile(resolvedItem)
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        KLog.w(TAG, "Prefetch: Failed to resolve upcoming ${item.mediaId}")
-                    } finally {
-                        prefetchingOccurrences.remove(occurrence)
-                    }
-                }
-            } else {
-                // Already resolved: by an earlier round, by validation, or a
-                // local or downloaded file that never was a placeholder. The
-                // branch above is the only other place an upcoming song is
-                // analysed, so without this one such a song reached its
-                // transition with no profile and AutoMix fell back to a plain
-                // fade. A song already analysed, or being analysed, returns
-                // at once.
-                autoMixProfiling.profile(item)
-            }
+        targetIndices.take(PROFILE_AHEAD_COUNT).forEach { targetIndex ->
+            autoMixProfiling.profile(player.getMediaItemAt(targetIndex))
         }
-    }
-
-    // --- Stream resolution: see MusicStreamResolver ---
-
-    private fun isPlaceholder(uri: Uri?): Boolean {
-        return uri == null || uri.toString().startsWith(PLACEHOLDER_PREFIX)
     }
 
     // --- Playback failures: see PlaybackRecovery ---
@@ -1456,7 +1051,7 @@ class MusicService : MediaLibraryService() {
         if (saved == null) {
             val lastSong = themePreferences.getLastPlayedSong() ?: return null
             val item = MusicQueueItem(song = lastSong).toPlaybackMediaItem()
-            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION && !item.localConfiguration?.uri.isDeviceMediaUri()) {
+            if (!item.localConfiguration?.uri.isDeviceMediaUri()) {
                 return null
             }
             return MediaSession.MediaItemsWithStartPosition(listOf(item.withLocalSessionArtwork()), 0, 0L) to null
@@ -1464,23 +1059,16 @@ class MusicService : MediaLibraryService() {
         val order = saved.playOrder.toIntArray().takeIf { it.isNotEmpty() && themePreferences.isPlaybackShuffleEnabled() }
         val rows = if (order != null) saved.queue.arrangedBy(order) else saved.queue
         val startIndex = order?.indexOf(saved.currentIndex)?.takeIf { it >= 0 } ?: saved.currentIndex
-        if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-            val localRows = rows.map(MusicQueueItem::toPlaybackMediaItem)
-                .withIndex()
-                .filter { it.value.localConfiguration?.uri.isDeviceMediaUri() }
-            if (localRows.isEmpty()) return null
-            val localIndex = localRows.indexOfFirst { it.index >= startIndex }.takeIf { it >= 0 } ?: localRows.lastIndex
-            val position = if (localRows[localIndex].index == startIndex) saved.positionMs else 0L
-            val localItems = localRows.map { it.value.withLocalSessionArtwork() }
-            val survivingIds = localRows.mapTo(hashSetOf()) { rows[it.index].id }
-            val unshuffledIds = order?.let { saved.queue.map(MusicQueueItem::id).filter(survivingIds::contains) }
-            return MediaSession.MediaItemsWithStartPosition(localItems, localIndex, position) to unshuffledIds
-        }
-        return MediaSession.MediaItemsWithStartPosition(
-            rows.map { it.toPlaybackMediaItem() },
-            startIndex,
-            saved.positionMs,
-        ) to order?.let { saved.queue.map(MusicQueueItem::id) }
+        val localRows = rows.map(MusicQueueItem::toPlaybackMediaItem)
+            .withIndex()
+            .filter { it.value.localConfiguration?.uri.isDeviceMediaUri() }
+        if (localRows.isEmpty()) return null
+        val localIndex = localRows.indexOfFirst { it.index >= startIndex }.takeIf { it >= 0 } ?: localRows.lastIndex
+        val position = if (localRows[localIndex].index == startIndex) saved.positionMs else 0L
+        val localItems = localRows.map { it.value.withLocalSessionArtwork() }
+        val survivingIds = localRows.mapTo(hashSetOf()) { rows[it.index].id }
+        val unshuffledIds = order?.let { saved.queue.map(MusicQueueItem::id).filter(survivingIds::contains) }
+        return MediaSession.MediaItemsWithStartPosition(localItems, localIndex, position) to unshuffledIds
     }
     
     private inner class LibrarySessionCallback : MediaLibrarySession.Callback {
@@ -1510,7 +1098,6 @@ class MusicService : MediaLibraryService() {
                     .add(SessionCommand(CMD_SET_PLAYBACK_PITCH, Bundle.EMPTY))
                     .add(SessionCommand(CMD_CYCLE_REPEAT, Bundle.EMPTY))
                     .add(SessionCommand(CMD_TOGGLE_LIKE, Bundle.EMPTY))
-                    .add(SessionCommand(CMD_REFRESH_STREAM, Bundle.EMPTY))
                     .build()
 
             return MediaSession.ConnectionResult.accept(
@@ -1596,7 +1183,6 @@ class MusicService : MediaLibraryService() {
                 toggleCurrentSongLike(session.player)
                 Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
-            CMD_REFRESH_STREAM -> playbackRecovery.refreshCurrent()
             CMD_SET_PLAYBACK_SPEED -> {
                 applyPlaybackSpeed(
                     args.getFloat(ARG_PLAYBACK_SPEED, ThemePreferences.DEFAULT_PLAYBACK_SPEED),
@@ -1677,11 +1263,7 @@ class MusicService : MediaLibraryService() {
             startIndex: Int,
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> =
-            if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                requestedItems.resolveWithStartPosition(mediaItems, startIndex, startPositionMs)
-            } else {
-                super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
-            }
+            requestedItems.resolveWithStartPosition(mediaItems, startIndex, startPositionMs)
 
         // --- Browsing Logic (Android Auto / Media Browser): see MusicBrowseTree ---
 
@@ -1853,32 +1435,6 @@ class MusicService : MediaLibraryService() {
     }
 
     /**
-     * The loudness correction for whatever [p] is playing.
-     *
-     * Takes the player rather than reading the active one, because during a
-     * transition the two engines are on different tracks and each needs its
-     * own correction - that is the whole reason the engine asks per player
-     * instead of being handed a single number.
-     */
-    private fun gainForPlayer(p: ExoPlayer): Float {
-        val videoId = p.currentMediaItem?.mediaId ?: return 1f
-        if (!isNormalizeVolumeEnabled) return 1f
-        return TrackLoudnessStore.gainFor(this, videoId)
-    }
-
-    /**
-     * Recompute [trackGain] for whatever is playing now.
-     *
-     * @param applyNow whether to push the new gain to the player immediately.
-     *   False while a fade owns the volume, since the ramp reads [trackGain]
-     *   on every step and would fight a write landing mid-ramp.
-     */
-    private fun refreshTrackGain(applyNow: Boolean) {
-        trackGain = gainForPlayer(player)
-        if (applyNow && fadeVolumeJob?.isActive != true) engine.applyIdleVolumes()
-    }
-
-    /**
      * A volume writer owns its cleanup as well as its ramp. Publish it before
      * starting so immediate completion and cancellation before the first frame
      * also restore gain. An older job must never overwrite a newer ramp or an
@@ -1909,7 +1465,7 @@ class MusicService : MediaLibraryService() {
         launchVolumeFade {
             val steps = 60
             for (i in steps - 1 downTo 0) {
-                player.volume = trackGain * engine.duckGain * (i / steps.toFloat())
+                player.volume = engine.duckGain * (i / steps.toFloat())
                 delay(durationMs / steps)
             }
             player.pause()
@@ -1929,7 +1485,6 @@ class MusicService : MediaLibraryService() {
             return
         }
         launchVolumeFade {
-            val gain = gainForPlayer(target)
             val steps = (SKIP_FADE_MS / 16L).toInt().coerceAtLeast(4)
             for (i in 1..steps) {
                 if (player !== target ||
@@ -1937,7 +1492,7 @@ class MusicService : MediaLibraryService() {
                     engine.isFading || !isCrossfadeEnabled
                 ) return@launchVolumeFade
                 val angle = (i.toFloat() / steps) * (Math.PI.toFloat() / 2f)
-                target.volume = gain * kotlin.math.sin(angle) * engine.duckGain
+                target.volume = kotlin.math.sin(angle) * engine.duckGain
                 delay(SKIP_FADE_MS / steps)
             }
         }
@@ -1966,13 +1521,12 @@ class MusicService : MediaLibraryService() {
 
     /**
      * A user skip must select a track or restart it during this command, never
-     * wait for extraction or standby preparation. Each following press then
+     * wait for standby preparation. Each following press then
      * addresses the updated queue. Automatic advancement still crossfades;
      * manual changes can use the ordinary short fade-in from the item listener.
      *
      * There is no suspended manual plan to revive after a seek, natural end or
-     * queue replacement. Current-item validation resolves a selected placeholder
-     * with its occurrence checks and latest position/intent intact.
+     * queue replacement.
      */
     private fun requestManualTransition(targetIndex: Int) {
         val current = player
@@ -1995,17 +1549,15 @@ class MusicService : MediaLibraryService() {
      *
      * The incoming player never emits `onMediaItemTransition` - it was handed
      * its item directly rather than advancing into it - so the work that
-     * normally hangs off a transition has to be done here instead, or the queue
-     * would stop prefetching the moment the first crossfade completed.
+     * normally hangs off a transition has to be done here instead.
      */
     private fun onEngineSwapped(newActive: ExoPlayer) {
         automaticCrossfades.forgetAttempt()
         // Let a failure reach CrossfadeEngine's rollback. Swallowing it would
         // retire the old player while the session still points at that player.
         mediaLibrarySession?.setPlayer(newActive)
-        trackGain = gainForPlayer(newActive)
         engine.setPauseAtEndOfMediaItems(sleepTimer.endOfTrack)
-        prefetchUpcomingSongs()
+        profileUpcomingSongs()
         newActive.currentMediaItem?.let { autoMixProfiling.profile(it, newActive.duration) }
         // The incoming player was handed its item directly, so no transition
         // callback records the new song, and none of its earlier events
@@ -2025,8 +1577,6 @@ class MusicService : MediaLibraryService() {
         val snapshot = player.toWidgetSnapshot()
         runCatching { PlayerWidgets.publish(this, snapshot) }
             .onFailure { KLog.w(TAG, "Widget publish failed: ${it.message}") }
-        // Discord Rich Presence reads the same snapshot; it never touches playback.
-        runCatching { DiscordPresenceManager.onSnapshot(snapshot) }
     }
 
 }

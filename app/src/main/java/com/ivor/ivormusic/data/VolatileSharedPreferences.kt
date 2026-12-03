@@ -5,10 +5,8 @@ import android.content.SharedPreferences
 /**
  * Process-only SharedPreferences used when Android Keystore is unavailable.
  *
- * Falling back to a normal on-disk preference file would silently store login
- * cookies in plaintext. This implementation keeps the app usable and signed
- * out without weakening storage; values disappear with the process and the
- * encrypted store is attempted again on the next launch.
+ * The app can still open with a temporary roster and retries the encrypted
+ * store on the next launch.
  */
 internal class VolatileSharedPreferences : SharedPreferences {
     private val values = linkedMapOf<String, Any?>()

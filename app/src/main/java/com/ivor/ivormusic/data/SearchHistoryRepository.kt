@@ -6,9 +6,7 @@ import android.content.Context
  * Manages search history using SharedPreferences.
  *
  * **Scoped per profile** (September 2026), with the listening history and
- * liked songs: recent searches are suggested back and feed the signed-out
- * recommendations, so a device-wide list offered one profile another's
- * searches. The key is resolved on every call, because an instance outlives a
+ * liked songs. The key is resolved on every call, because an instance outlives a
  * profile switch; see [ProfileManager.historyOwnerProfileId] for which
  * profile kept the list that was already on the device.
  */

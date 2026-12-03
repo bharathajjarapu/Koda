@@ -20,11 +20,7 @@ import com.ivor.ivormusic.util.KLog
  * Playback progress as an Android 16 Live Update: a status bar chip with the
  * time remaining, plus a prominent entry in the shade.
  *
- * Built the same way as the download notification (see
- * [com.ivor.ivormusic.data.DownloadNotificationHelper]) so the two read as one
- * feature: a [NotificationCompat.ProgressStyle] bar with the Koda note riding
- * it as the tracker icon, and promotion requested through the compat API
- * rather than reflection.
+ * A [NotificationCompat.ProgressStyle] bar shows the Koda note as the tracker.
  *
  * Separate from the MediaStyle notification, which carries the transport
  * controls. Both are gated by the same preference, which is OFF by default -
@@ -33,8 +29,7 @@ import com.ivor.ivormusic.util.KLog
  *
  * Promotion is only ever a *request*; the system decides, so nothing here may
  * assume the chip actually appeared. When it is refused this degrades to an
- * ordinary progress notification in the shade rather than vanishing - the same
- * fallback the download notification has always had. Gating the post on
+ * ordinary progress notification in the shade. Gating the post on
  * promotion instead is what made this feature look broken everywhere except a
  * Pixel emulator: plenty of Android 16 builds answer false from
  * [NotificationManagerCompat.canPostPromotedNotifications].
@@ -52,10 +47,6 @@ class MusicProgressLiveUpdate(private val context: Context) {
         const val CHANNEL_ID = "music_live_update"
         private const val NOTIFICATION_ID = 9999
 
-        /**
-         * Playback is a single continuous leg, unlike a download's
-         * prepare-then-transfer split, so the bar is one full-width segment.
-         */
         private const val PLAYBACK_SEGMENT = 100
 
         /**
@@ -133,9 +124,7 @@ class MusicProgressLiveUpdate(private val context: Context) {
      * A false here must never suppress the notification itself - see
      * [updateProgress]. Many Android 16 builds (OEM skins especially) report
      * false from [NotificationManagerCompat.canPostPromotedNotifications], and
-     * gating the post on it meant playback showed nothing at all on those
-     * devices while downloads degraded gracefully to an ordinary progress
-     * notification.
+     * gating the post on it hid the notification on those devices.
      */
     fun canPostLiveUpdates(): Boolean =
         isEnabled() && notificationManager.canPostPromotedNotifications()
@@ -159,8 +148,6 @@ class MusicProgressLiveUpdate(private val context: Context) {
             return
         }
         if (durationMs <= 0) return
-        // Same guard DownloadService uses before its notify(): notifications
-        // switched off app-wide makes the post a silent no-op anyway.
         if (!notificationManager.areNotificationsEnabled()) return
 
         val percent = ((currentPositionMs.toFloat() / durationMs) * 100).toInt().coerceIn(0, 100)
@@ -202,7 +189,7 @@ class MusicProgressLiveUpdate(private val context: Context) {
                 )
             )
             .setProgressTrackerIcon(
-                IconCompat.createWithResource(context, R.drawable.ic_download_tracker_music)
+                IconCompat.createWithResource(context, R.drawable.ic_playback_notification)
             )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -227,7 +214,7 @@ class MusicProgressLiveUpdate(private val context: Context) {
             .setColorized(false)
             // Requesting promotion is harmless when the system has it switched
             // off; the compat layer drops it and this stays an ordinary
-            // progress notification in the shade. Matches the download path.
+            // progress notification in the shade.
             .setRequestPromotedOngoing(canPostLiveUpdates())
             // The chip is a countdown to the song's end, drawn by the system,
             // so it stays exact between posts.

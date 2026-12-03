@@ -32,7 +32,6 @@ import com.ivor.ivormusic.ui.player.GesturePlayerSheetContent
 import com.ivor.ivormusic.ui.player.HeroPlayerSheetContent
 import com.ivor.ivormusic.ui.player.LayoutCapture
 import com.ivor.ivormusic.ui.player.LocalLayoutCapture
-import com.ivor.ivormusic.ui.player.LocalMotionArtwork
 import com.ivor.ivormusic.ui.player.LocalNowPlayingOptionsOpen
 import com.ivor.ivormusic.ui.player.LocalPlayerQueueOpen
 import com.ivor.ivormusic.ui.player.MorphPlayerSheetContent
@@ -62,8 +61,7 @@ internal val LayoutPreset.isCaptured: Boolean get() = style in CAPTURED_STYLES
  * Hosted under the editor's opaque surface, so it is never seen and never
  * touched. Three frames is enough for the pieces to be measured and for the
  * ones that size themselves to their text to settle. The hidden player gets
- * its own queue and menu flags and no motion artwork, so it can neither open
- * anything in the real player nor start a second video decoder.
+ * its own queue and menu flags so it does not open anything in the real player.
  */
 @Composable
 internal fun StyleCaptureHost(
@@ -90,7 +88,6 @@ internal fun StyleCaptureHost(
         MaterialTheme(colorScheme = playerScheme) {
             CompositionLocalProvider(
                 LocalLayoutCapture provides capture,
-                LocalMotionArtwork provides null,
                 LocalPlayerQueueOpen provides null,
                 LocalNowPlayingOptionsOpen provides null,
             ) {

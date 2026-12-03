@@ -13,10 +13,7 @@ import com.ivor.ivormusic.util.KLog
 /**
  * The URI carried by an intent that asked Koda to open an audio file, or null.
  *
- * The audio counterpart of `externalVideoUri`, and checked after it: a file
- * whose sender declared no type, or `application/octet-stream`, is already
- * taken by the video path, which plays audio-only files as well. Here the
- * declared type must say audio, so a link or a video never lands in music.
+ * Require an audio MIME type or an Ogg container type for the incoming file.
  */
 private val OGG_CONTAINER_TYPES = setOf("application/ogg", "application/x-ogg")
 
@@ -48,16 +45,11 @@ data class PendingExternalAudio(val uri: Uri, val token: Long)
  * tags are read first so the player and notification name the song rather than
  * the file; a file without tags plays under its file name.
  *
- * Music lives on one side of the video toggle, so the hand-off switches to
- * music mode first - the same switch the toggle uses, which pauses video
- * rather than dismantling it.
  */
 @androidx.compose.runtime.Composable
 fun ExternalAudioHandler(
     pending: PendingExternalAudio?,
-    enabled: Boolean,
     playerViewModel: PlayerViewModel,
-    onEnterMusicMode: () -> Unit,
     onNavigateHome: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -65,16 +57,15 @@ fun ExternalAudioHandler(
         androidx.compose.runtime.mutableStateOf<Long?>(null)
     }
 
-    androidx.compose.runtime.LaunchedEffect(pending?.token, enabled) {
+    androidx.compose.runtime.LaunchedEffect(pending?.token) {
         val hand = pending ?: return@LaunchedEffect
-        if (!enabled || lastHandledToken.value == hand.token) return@LaunchedEffect
+        if (lastHandledToken.value == hand.token) return@LaunchedEffect
         lastHandledToken.value = hand.token
 
         val song = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             externalSong(context, hand.uri)
         }
         onNavigateHome()
-        onEnterMusicMode()
         playerViewModel.playSong(song)
     }
 }
@@ -85,7 +76,7 @@ fun ExternalAudioHandler(
  * A MediaStore audio URI keeps its row id, so a song opened from a file manager
  * is the same song as its row in the device library - likes and history land
  * on one entry. Anything else is keyed by its URI, which cannot collide with a
- * MediaStore id or a YouTube video id.
+ * MediaStore id.
  */
 private fun externalSong(context: Context, uri: Uri): Song {
     val mediaStoreId = uri.takeIf { it.authority == "media" }

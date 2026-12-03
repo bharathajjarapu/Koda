@@ -11,9 +11,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayCircle
-import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -48,7 +46,6 @@ internal fun CustomizationSettingsPage(
     appIcon: String,
     uiScale: Float,
     playerStyle: PlayerStyle,
-    spotlightHome: Boolean,
     nonExpressiveNavigationBar: Boolean,
     hapticsLevel: String,
     onOpenPage: (SettingsPage) -> Unit,
@@ -146,26 +143,6 @@ internal fun CustomizationSettingsPage(
                         iconShape = MaterialShapes.Arch.toShape(),
                         explanation = stringResource(R.string.cz_info_standby)
                     )
-                    if (SettingsPage.VIDEO_PLAYER.isVisibleInEdition) {
-                        SettingsHubRow(
-                            icon = Icons.Rounded.SmartDisplay,
-                            title = stringResource(R.string.cz_video_player),
-                            value = videoPlayerSummary(),
-                            onClick = { onOpenPage(SettingsPage.VIDEO_PLAYER) },
-                            iconShape = MaterialShapes.Gem.toShape(),
-                            explanation = stringResource(R.string.cz_info_video_player)
-                        )
-                        // Always here, reading Off, rather than appearing once
-                        // it is on: this row is the only way to the switch.
-                        SettingsHubRow(
-                            icon = Icons.Rounded.AutoAwesome,
-                            title = stringResource(R.string.sp_video_shaders),
-                            value = videoShadersSummary(),
-                            onClick = { onOpenPage(SettingsPage.VIDEO_SHADERS) },
-                            iconShape = MaterialShapes.Burst.toShape(),
-                            explanation = stringResource(R.string.si_video_shaders)
-                        )
-                    }
                 }
             }
         }
@@ -176,33 +153,13 @@ internal fun CustomizationSettingsPage(
                     SettingsHubRow(
                         icon = Icons.Rounded.Dashboard,
                         title = stringResource(R.string.sp_home_and_navigation),
-                        value = buildString {
-                            if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                                append(stringResource(
-                                    if (spotlightHome) R.string.sp_home_spotlight else R.string.sp_home_classic
-                                ))
-                                append(", ")
-                            }
-                            append(stringResource(
-                                if (nonExpressiveNavigationBar) R.string.sp_nav_standard else R.string.sp_nav_floating
-                            ))
-                        },
+                        value = stringResource(
+                            if (nonExpressiveNavigationBar) R.string.sp_nav_standard else R.string.sp_nav_floating
+                        ),
                         onClick = { onOpenPage(SettingsPage.HOME_NAVIGATION) },
                         tint = MaterialTheme.colorScheme.secondary,
                         iconShape = MaterialShapes.Cookie6Sided.toShape(),
-                        explanation = if (com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) null else stringResource(R.string.cz_info_home)
                     )
-                    if (SettingsPage.VIDEO_FEED.isVisibleInEdition) {
-                        SettingsHubRow(
-                            icon = Icons.Rounded.VideoLibrary,
-                            title = stringResource(R.string.cz_video_feed),
-                            value = videoFeedSummary(),
-                            onClick = { onOpenPage(SettingsPage.VIDEO_FEED) },
-                            tint = MaterialTheme.colorScheme.secondary,
-                            iconShape = MaterialShapes.Cookie4Sided.toShape(),
-                            explanation = stringResource(R.string.cz_info_video_feed)
-                        )
-                    }
                     SettingsHubRow(
                         icon = Icons.Rounded.TouchApp,
                         title = stringResource(R.string.settings_gestures),

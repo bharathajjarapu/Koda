@@ -18,6 +18,14 @@ class PlayerLayoutCodecTest {
     }
 
     @Test
+    fun retiredActionsStillDecodeButAreAbsentFromThePicker() {
+        listOf(LayoutAction.RADIO, LayoutAction.DOWNLOAD).forEach { action ->
+            assertEquals(action, LayoutAction.fromId(action.id, LayoutAction.NONE))
+            assertTrue(action !in LayoutAction.forButtons)
+        }
+    }
+
+    @Test
     fun severalLayoutsKeepTheirOrder() {
         val layouts = listOf(
             PlayerLayoutPresets.build(LayoutPreset.HERO, "One"),

@@ -508,7 +508,7 @@ private fun StandbyBackdrop(song: Song, amoled: Boolean) {
     Box(Modifier.fillMaxSize().background(scheme.background)) {
         if (amoled) return@Box
         ChromaticMistBackground(
-            albumArtUrl = song.albumArtUri?.toString() ?: song.highResThumbnailUrl ?: song.thumbnailUrl,
+            albumArtUrl = song.albumArtUri?.toString() ?: song.thumbnailUrl,
             fallbackColor = scheme.background,
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

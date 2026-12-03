@@ -65,7 +65,6 @@ import coil.compose.AsyncImage
 import com.ivor.ivormusic.R
 import com.ivor.ivormusic.data.Song
 import com.ivor.ivormusic.data.SongSource
-import com.ivor.ivormusic.data.googleImageAtSize
 import com.ivor.ivormusic.data.recap.Recap
 import com.ivor.ivormusic.data.recap.RecapSong
 import com.ivor.ivormusic.ui.standby.appleSpring
@@ -228,7 +227,7 @@ private fun RecapSong.toPlayable(localSongs: List<Song>): Song? =
     if (source == SongSource.LOCAL) {
         localSongs.firstOrNull { it.id == id }
     } else {
-        Song.fromYouTube(id, title, artist, album, durationMs, thumbnailUrl)
+        null
     }
 
 @Composable
@@ -629,7 +628,7 @@ private fun TravellingWindow(slotState: androidx.compose.runtime.State<WindowSlo
         Crossfade(targetState = cover, animationSpec = tween(420), label = "recapCover") { url ->
             if (url != null) {
                 AsyncImage(
-                    model = googleImageAtSize(url, 544) ?: url,
+                    model = url,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

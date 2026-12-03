@@ -74,7 +74,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import coil.compose.AsyncImage
 import com.ivor.ivormusic.R
-import com.ivor.ivormusic.data.googleImageAtSize
 import com.ivor.ivormusic.data.recap.Recap
 import com.ivor.ivormusic.ui.lyricsshare.LyricsShareExport
 import com.ivor.ivormusic.ui.standby.appleSpring
@@ -507,7 +506,7 @@ private fun CoverIn(url: String?, shape: RecapShape, modifier: Modifier) {
     Box(modifier.clip(shapeOf(shape)).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
         if (url != null) {
             AsyncImage(
-                model = googleImageAtSize(url, 544) ?: url,
+                model = url,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

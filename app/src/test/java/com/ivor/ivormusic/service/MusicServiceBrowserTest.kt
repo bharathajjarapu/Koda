@@ -2,6 +2,7 @@ package com.ivor.ivormusic.service
 
 import android.net.Uri
 import android.os.Bundle
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService.MediaLibrarySession
@@ -18,7 +19,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.mockito.Mockito.*
 
-/** The real callback with cached data; no car, Android looper or YouTube requests. */
+/** The real callback with cached data; using device-library fixtures. */
 class MusicServiceBrowserTest {
     private class Fixture(scope: CoroutineScope) : AutoCloseable {
         val service = MusicService()
@@ -35,14 +36,11 @@ class MusicServiceBrowserTest {
                 context = service,
                 mainScope = ownedScope,
                 ioScope = ownedScope,
-                youtube = unused,
-                downloadedSongs = unused,
                 likedSongs = unused,
                 statsRepository = unused,
                 songRepository = unused,
                 preferences = unused,
                 notifyChildrenChanged = { _, _ -> },
-                songCache = songs,
                 localSongCache = songs,
             ))
             val type = MusicService::class.java.declaredClasses.single { it.simpleName == "LibrarySessionCallback" }
@@ -85,8 +83,14 @@ class MusicServiceBrowserTest {
 
     @Test fun `search signals legacy completion and retains results per query`() = runBlocking {
         Fixture(this).use { f ->
-            f.songs.get("SEARCH:first") { listOf(Song("a", "A", "Artist", "Album", 1000, source = SongSource.YOUTUBE)) }
-            f.songs.get("SEARCH:second") { emptyList() }
+            val uri = mock(Uri::class.java)
+            `when`(uri.scheme).thenReturn("file")
+            f.songs.get("LOCAL_SONGS") {
+                listOf(
+                    Song("a", "First", "Artist", "Album", 1000, uri = uri),
+                    Song("b", "Second", "Artist", "Album", 1000, source = SongSource.YOUTUBE),
+                )
+            }
             assertEquals(LibraryResult.RESULT_SUCCESS, f.callback.onSearch(f.session, f.browser, "first", null).await().resultCode)
             f.callback.onSearch(f.session, f.browser, "second", null).await()
             verify(f.session).notifySearchResultChanged(f.browser, "first", 1, null)
@@ -106,6 +110,46 @@ class MusicServiceBrowserTest {
                 mutableListOf(MediaItem.Builder().setMediaId("42").build())).await()
             assertEquals(uri, rows.single().localConfiguration!!.uri)
             assertEquals("Local", rows.single().mediaMetadata.title)
+        }
+    }
+
+    @Test fun `voice playback uses the matching device file`() = runBlocking {
+        Fixture(this).use { f ->
+            val uri = mock(Uri::class.java)
+            `when`(uri.scheme).thenReturn("file")
+            f.songs.get("LOCAL_SONGS") { listOf(Song("42", "Local", "Artist", "Album", 1000, uri = uri)) }
+            val request = MediaItem.Builder()
+                .setRequestMetadata(MediaItem.RequestMetadata.Builder().setSearchQuery("artist local").build())
+                .build()
+            val row = f.callback.onAddMediaItems(f.session, f.browser, mutableListOf(request)).await().single()
+            assertEquals("42", row.mediaId)
+            assertEquals(uri, row.localConfiguration?.uri)
+        }
+    }
+
+    @Test fun `set media items filters remote rows and remaps the selected position`() = runBlocking {
+        Fixture(this).use { f ->
+            val localUri = mock(Uri::class.java)
+            `when`(localUri.scheme).thenReturn("content")
+            val remoteUri = mock(Uri::class.java)
+            `when`(remoteUri.scheme).thenReturn("https")
+            val remote = MediaItem.Builder().setMediaId("remote").setUri(remoteUri).build()
+            val local = MediaItem.Builder().setMediaId("local").setUri(localUri)
+                .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setArtworkUri(remoteUri).build())
+                .build()
+            val preserved = f.callback.onSetMediaItems(
+                f.session, f.browser, mutableListOf(remote, local), 1, 2_000L,
+            ).await()
+            assertEquals("local", preserved.mediaItems.single().mediaId)
+            assertNull(preserved.mediaItems.single().mediaMetadata.artworkUri)
+            assertEquals(0, preserved.startIndex)
+            assertEquals(2_000L, preserved.startPositionMs)
+
+            val remapped = f.callback.onSetMediaItems(
+                f.session, f.browser, mutableListOf(remote, local), 0, 2_000L,
+            ).await()
+            assertEquals(0, remapped.startIndex)
+            assertEquals(C.TIME_UNSET, remapped.startPositionMs)
         }
     }
 }

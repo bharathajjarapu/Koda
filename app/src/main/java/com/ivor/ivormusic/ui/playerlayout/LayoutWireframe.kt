@@ -23,6 +23,7 @@ import com.ivor.ivormusic.data.playerlayout.LayoutBlockKind
 import com.ivor.ivormusic.data.playerlayout.LayoutColor
 import com.ivor.ivormusic.data.playerlayout.LayoutTextAlign
 import com.ivor.ivormusic.data.playerlayout.PlayerLayout
+import com.ivor.ivormusic.ui.player.withLocalActions
 import com.ivor.ivormusic.ui.player.composeShape
 import com.ivor.ivormusic.ui.player.CanvasGlyph
 import com.ivor.ivormusic.ui.player.canvasScrimBrush
@@ -82,7 +83,7 @@ internal fun LayoutWireframe(layout: PlayerLayout, modifier: Modifier = Modifier
         val top = size.height * BAR_FRACTION
         val areaWidth = size.width
         val areaHeight = size.height * (1f - 2 * BAR_FRACTION)
-        layout.blocks.forEach { block ->
+        layout.withLocalActions().blocks.forEach { block ->
             var left = block.x * areaWidth
             var y = top + block.y * areaHeight
             var right = block.right * areaWidth

@@ -31,9 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Power
@@ -55,8 +53,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -87,8 +83,6 @@ import com.ivor.ivormusic.data.BackupRepository
 import com.ivor.ivormusic.data.BackupSnapshot
 import com.ivor.ivormusic.data.BackupTransfer
 import com.ivor.ivormusic.data.FolderStatus
-import com.ivor.ivormusic.data.ProfileKind
-import com.ivor.ivormusic.data.RestoreResult
 import com.ivor.ivormusic.data.ScheduledBackupRepository
 import com.ivor.ivormusic.data.ScheduledBackupResult
 import com.ivor.ivormusic.data.ScheduledBackupStatus
@@ -152,7 +146,7 @@ fun BackupScreen(
     var lastBackupAt by remember { mutableStateOf(BackupRepository.lastBackupAt(context)) }
     var preview by remember { mutableStateOf<BackupSnapshot?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
-    var restored by remember { mutableStateOf<RestoreResult?>(null) }
+    var restored by remember { mutableStateOf(false) }
 
     val busy = phase != BackupPhase.IDLE
     LaunchedEffect(busy) { onBusyChange(busy) }
@@ -179,17 +173,32 @@ fun BackupScreen(
         }
     }
 
+    // A scheduled backup that fails says so in a notification, which Android 13
+    // and later only shows once the permission is granted.
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    fun askForNotifications() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.POST_NOTIFICATIONS
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     val folderLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
+            askForNotifications()
             scheduledRepo.setFolder(uri)
             scheduledRepo.setEnabled(true)
             folderStatus = FolderStatus.VALID
         }
     }
 
-    // The filter stays wide for the reason the subscription importer's does:
+    // The filter stays wide:
     // providers report a zip as octet-stream, as x-zip-compressed, or as
     // nothing at all. The file is recognised by its contents either way.
     val openLauncher = rememberLauncherForActivityResult(
@@ -302,6 +311,7 @@ fun BackupScreen(
                                 if (enable && scheduledFolderUri == null) {
                                     folderLauncher.launch(null)
                                 } else {
+                                    if (enable) askForNotifications()
                                     scheduledRepo.setEnabled(enable)
                                 }
                             }
@@ -483,39 +493,6 @@ fun BackupScreen(
                     }
                 }
             }
-
-            item(key = "included") {
-                SettingsSection(title = stringResource(R.string.bk_holds)) {
-                    SettingsCard {
-                        InfoBlock(
-                            icon = Icons.Rounded.Info,
-                            lines = listOf(
-                                stringResource(R.string.bk_hold_1),
-                                stringResource(R.string.bk_hold_2),
-                                stringResource(R.string.bk_hold_3),
-                                stringResource(R.string.bk_hold_4),
-                                stringResource(R.string.bk_hold_5),
-                                stringResource(R.string.bk_hold_6)
-                            )
-                        )
-                    }
-                }
-            }
-
-            item(key = "excluded") {
-                SettingsSection(title = stringResource(R.string.bk_not_holds)) {
-                    SettingsCard {
-                        InfoBlock(
-                            icon = Icons.Rounded.CloudOff,
-                            lines = listOf(
-                                stringResource(R.string.bk_not_1),
-                                stringResource(R.string.bk_not_2),
-                                stringResource(R.string.bk_not_3)
-                            )
-                        )
-                    }
-                }
-            }
         }
     }
 
@@ -545,14 +522,14 @@ fun BackupScreen(
                 scope.launch {
                     val result = repository.apply(snapshot)
                     phase = BackupPhase.IDLE
-                    if (result.success) restored = result else failure = result.error
+                    if (result.success) restored = true else failure = result.error
                 }
             }
         )
     }
 
-    restored?.let { result ->
-        RestartDialog(result = result, onRestart = { restartApp(context) })
+    if (restored) {
+        RestartDialog(onRestart = { restartApp(context) })
     }
 
     failure?.let { message ->
@@ -605,46 +582,10 @@ private fun BusyCard(phase: BackupPhase) {
     }
 }
 
-@Composable
-private fun InfoBlock(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    lines: List<String>
-) {
-    Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        Spacer(Modifier.width(16.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            lines.forEach { line ->
-                Text(
-                    text = line,
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
 /**
  * What is in the file, and what agreeing to it costs.
  *
- * The counts come out of the backup's own manifest rather than out of the
- * snapshot that was just parsed, so a file written by a build that knew about
- * a store this one does not still describes itself honestly.
+ * Read the supported counts from the backup's own manifest.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -653,7 +594,6 @@ private fun RestoreConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    val accounts = snapshot.profiles.count { it.kind == ProfileKind.YOUTUBE.name }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -724,17 +664,6 @@ private fun RestoreConfirmDialog(
                     lineHeight = 18.sp,
                     color = MaterialTheme.colorScheme.error
                 )
-                if (accounts > 0) {
-                    Text(
-                        text = "Backups never carry a sign-in, so " +
-                            (if (accounts == 1) "the account in it" else "the $accounts accounts in it") +
-                            " will come back needing to be signed into again. Accounts " +
-                            "already signed in on this device stay signed in.",
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
                 Text(
                     text = stringResource(R.string.bk_restarts),
                     fontSize = 13.sp,
@@ -762,7 +691,7 @@ private fun RestoreConfirmDialog(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RestartDialog(result: RestoreResult, onRestart: () -> Unit) {
+private fun RestartDialog(onRestart: () -> Unit) {
     AlertDialog(
         onDismissRequest = {},
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -801,14 +730,6 @@ private fun RestartDialog(result: RestoreResult, onRestart: () -> Unit) {
                     lineHeight = 18.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (result.signInNeeded > 0) {
-                    Text(
-                        text = stringResource(R.string.bk_sign_in_again),
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
         },
         confirmButton = {
@@ -915,14 +836,8 @@ private fun describeContents(manifest: BackupManifest): List<String> {
     }
     return listOfNotNull(
         line(BackupRepository.COUNT_PLAYLISTS, "playlist", "playlists"),
-        line(BackupRepository.COUNT_VIDEO_PLAYLISTS, "video playlist", "video playlists"),
-        line(BackupRepository.COUNT_SAVED_PLAYLISTS, "saved playlist", "saved playlists"),
         line(BackupRepository.COUNT_LIKED_SONGS, "liked song", "liked songs"),
         line(BackupRepository.COUNT_PLAY_HISTORY, "play", "plays"),
-        line(BackupRepository.COUNT_WATCH_HISTORY, "watched video", "watched videos"),
-        line(BackupRepository.COUNT_SUBSCRIPTIONS, "followed channel", "followed channels"),
-        line(BackupRepository.COUNT_BLOCKED, "blocked channel", "blocked channels"),
-        line(BackupRepository.COUNT_HIDDEN, "hidden video", "hidden videos"),
         line(BackupRepository.COUNT_SETTINGS, "setting", "settings"),
         // Only worth a line when there is more than one identity in the file;
         // "1 profile" is true of every install and tells nobody anything.

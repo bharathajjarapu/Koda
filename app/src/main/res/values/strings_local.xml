@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Koda Local only. Kept apart from strings.xml so upstream merges never conflict here. -->
+<resources>
+    <string name="local_app_name" translatable="false">Koda Local</string>
+    <string name="local_lyric_access_title">Lyric files</string>
+    <string name="local_lyric_access_body">Allow access to all files so Koda Local can read .lrc and .txt lyrics saved next to your songs. Lyrics stored inside the song file work without it.</string>
+    <string name="local_si_playlist_swipe">Quick actions when you swipe a song in a playlist. Queue appends it to the playing queue. Remove takes it out of the playlist.</string>
+    <string name="local_si_music_history">Keeps a log on this device of the songs you play. It powers your stats and recently played.</string>
+    <string name="local_si_waveform">Koda reads the song\'s own audio and draws the whole track, so you can see the quiet intro and the loud chorus before you reach them. The bars appear as the song loads and then stay put. Measurements are a cache rather than something backed up, and no permission is needed.</string>
+    <string name="local_sel_select_subtitle">Pick more songs to add or queue together</string>
+    <string name="local_add_device_profile_subtitle">Keep listening history, likes and searches separate.</string>
+    <string name="local_remove_profile_body">This profile and its history, likes and searches will no longer be accessible.</string>
+</resources>

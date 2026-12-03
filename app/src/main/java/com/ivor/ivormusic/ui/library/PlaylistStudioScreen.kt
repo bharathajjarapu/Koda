@@ -45,7 +45,6 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoCamera
@@ -102,7 +101,6 @@ import com.ivor.ivormusic.R
 import com.ivor.ivormusic.data.PlaylistCoverArt
 import com.ivor.ivormusic.data.PlaylistDisplayItem
 import com.ivor.ivormusic.data.Song
-import com.ivor.ivormusic.data.SongSource
 import com.ivor.ivormusic.ui.components.LocalBottomOverlayInset
 import com.ivor.ivormusic.ui.components.SongArtwork
 import com.ivor.ivormusic.ui.home.HomeViewModel
@@ -112,31 +110,13 @@ import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 /**
- * The immersive local-playlist creation flow: name and live generated cover on
- * top, seed chips built from the user's own listening underneath, and a song
- * list that grows sideways - every song added pulls in a related-songs shelf -
- * so a playlist can be built in one sitting rather than assembled row by row
- * from other screens.
- *
- * Seeds come from what the app actually knows. YouTube exposes no genre
- * metadata anywhere this app reads [judgement], so "genres you listen to" is
- * approximated honestly: top artists and favorites from the recency-weighted
- * taste profile ([HomeViewModel.buildPlaylistSeedProfile]), recent searches,
- * and a small curated genre list backed by ordinary music searches - the same
- * mechanism `RecommendationEngine` already uses, no new InnerTube shapes.
- *
- * Related songs are fetched once per picked song (`/next` radio, the existing
- * budget for a user action) and never re-fetched for the same id.
+ * Create a device playlist with a generated or custom cover and an optional
+ * selection of songs from the library and recent listening.
  */
 @Composable
 fun PlaylistStudioScreen(
     viewModel: HomeViewModel,
     onBack: () -> Unit,
-    /**
-     * Leave for the Spotify import screen, the other way to start a playlist.
-     * No default: every host states whether it can open it.
-     */
-    onImportFromSpotify: (() -> Unit)?,
     /** The playlist exists; the caller decides where to go and show it. */
     onCreated: (PlaylistDisplayItem) -> Unit
 ) {
@@ -148,22 +128,11 @@ fun PlaylistStudioScreen(
     // playlist only at create.
     var customCoverUri by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val localEdition = com.ivor.ivormusic.BuildConfig.LOCAL_EDITION
     val deviceSongs by viewModel.songs.collectAsState()
-    val localSeedSongs = if (localEdition) deviceSongs else emptyList()
     var seedProfile by remember { mutableStateOf<HomeViewModel.PlaylistSeedProfile?>(null) }
     var activeChip by remember { mutableStateOf<StudioSeedChip?>(null) }
-    var chipSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
-    var chipLoading by remember { mutableStateOf(false) }
-    var chipFailed by remember { mutableStateOf(false) }
-    // Retry re-arms the LaunchedEffect below without re-picking the chip.
-    var chipAttempt by remember { mutableStateOf(0) }
 
     val selected = remember { mutableStateListOf<Song>() }
-    var suggestionGroups by remember { mutableStateOf<List<StudioSuggestionGroup>>(emptyList()) }
-    // Song ids whose related-songs shelf was already requested. Not state:
-    // nothing draws it, it only stops a second fetch for the same pick.
-    val suggestedFor = remember { HashSet<String>() }
     var creating by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
@@ -180,15 +149,14 @@ fun PlaylistStudioScreen(
         if (uri != null) customCoverUri = uri.toString()
     }
 
-    LaunchedEffect(localSeedSongs) {
+    LaunchedEffect(deviceSongs) {
         seedProfile = viewModel.buildPlaylistSeedProfile()
     }
 
     // Picking a seed is the moment attention moves from naming to choosing
     // songs: drop the keyboard (it covers the very list that just loaded) and
     // bring the rails to the top so the songs are on screen rather than a
-    // viewport below the hero. Item 1 is the first rail whether or not the
-    // listening rail exists, so both rails stay visible for switching seeds.
+    // viewport below the hero.
     LaunchedEffect(activeChip?.key) {
         if (activeChip != null) {
             focusManager.clearFocus()
@@ -196,45 +164,16 @@ fun PlaylistStudioScreen(
         }
     }
 
-    // Load the picked chip's songs. Keyed on the attempt counter as well so
-    // the failure state's retry re-runs it; switching chips cancels the
-    // in-flight load with the effect.
-    LaunchedEffect(activeChip, chipAttempt, localSeedSongs, if (localEdition) seedProfile else null) {
-        val chip = activeChip ?: return@LaunchedEffect
-        chipFailed = false
-        if (localEdition) {
-            chipSongs = when (chip.kind) {
-                StudioSeedKind.DEVICE -> localSeedSongs
-                StudioSeedKind.FAVORITES -> seedProfile?.favorites.orEmpty()
-                StudioSeedKind.ARTIST -> localSeedSongs.filter { it.artist.equals(chip.query, ignoreCase = true) }
-                StudioSeedKind.SEARCH -> localSeedSongs.filter {
-                    it.title.contains(chip.query, ignoreCase = true) ||
-                        it.artist.contains(chip.query, ignoreCase = true) ||
-                        it.album.contains(chip.query, ignoreCase = true)
-                }
-            }
-            chipLoading = false
-            return@LaunchedEffect
-        }
+    val chipSongs = remember(activeChip, deviceSongs, seedProfile) {
+        val chip = activeChip ?: return@remember emptyList<Song>()
         when (chip.kind) {
-            StudioSeedKind.FAVORITES -> {
-                chipSongs = seedProfile?.favorites.orEmpty()
-                chipLoading = false
-            }
-            else -> {
-                chipLoading = true
-                chipSongs = emptyList()
-                val result = runCatching {
-                    when (chip.kind) {
-                        StudioSeedKind.ARTIST -> viewModel.searchArtistSongs(chip.query)
-                        else -> viewModel.searchYouTube(chip.query)
-                    }
-                }
-                chipLoading = false
-                result.fold(
-                    onSuccess = { songs -> chipSongs = songs.distinctBy { it.id } },
-                    onFailure = { chipFailed = true }
-                )
+            StudioSeedKind.DEVICE -> deviceSongs
+            StudioSeedKind.FAVORITES -> seedProfile?.favorites.orEmpty()
+            StudioSeedKind.ARTIST -> deviceSongs.filter { it.artist.equals(chip.query, ignoreCase = true) }
+            StudioSeedKind.SEARCH -> deviceSongs.filter {
+                it.title.contains(chip.query, ignoreCase = true) ||
+                    it.artist.contains(chip.query, ignoreCase = true) ||
+                    it.album.contains(chip.query, ignoreCase = true)
             }
         }
     }
@@ -248,37 +187,6 @@ fun PlaylistStudioScreen(
         }
         selected.add(song)
         haptics.performHapticFeedback(HapticFeedbackType.ToggleOn)
-        // Every pick earns one related-songs shelf, once, YouTube songs only
-        // (a device file has no radio), and the page stops growing at a cap
-        // so a 30-song selection does not build an endless column.
-        if (!localEdition && song.source == SongSource.YOUTUBE &&
-            suggestionGroups.size < MAX_SUGGESTION_GROUPS &&
-            suggestedFor.add(song.id)
-        ) {
-            scope.launch {
-                val related = runCatching { viewModel.getRadioSongs(song.id) }
-                    .getOrDefault(emptyList())
-                    .asSequence()
-                    .filter { it.id != song.id }
-                    .distinctBy { it.id }
-                    .take(SUGGESTIONS_PER_PICK)
-                    .toList()
-                if (related.isNotEmpty()) {
-                    suggestionGroups = suggestionGroups + StudioSuggestionGroup(song, related)
-                }
-            }
-        }
-    }
-
-    // A song already on screen in the chip list (or an earlier shelf) is not
-    // shown again by a later shelf - same song twice reads as a glitch, and
-    // lazy keys must be unique anyway.
-    val visibleSuggestions = remember(chipSongs, suggestionGroups) {
-        val seen = chipSongs.mapTo(HashSet()) { it.id }
-        suggestionGroups.mapNotNull { group ->
-            val fresh = group.songs.filter { seen.add(it.id) }
-            if (fresh.isEmpty()) null else group.copy(songs = fresh)
-        }
     }
 
     val canCreate = name.isNotBlank() && !creating
@@ -317,15 +225,6 @@ fun PlaylistStudioScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.cd_studio_close))
-                    }
-                },
-                actions = {
-                    if (onImportFromSpotify != null) {
-                        TextButton(onClick = onImportFromSpotify) {
-                            Icon(Icons.Rounded.Link, null, Modifier.size(18.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text(stringResource(R.string.spotify_import_title))
-                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -488,16 +387,14 @@ fun PlaylistStudioScreen(
             // ---- Seed chips from the user's own listening ----
             val profile = seedProfile
             val listeningChips = buildList {
-                if (localEdition) {
-                    add(
-                        StudioSeedChip(
-                            key = "device",
-                            label = context.getString(R.string.addsongs_on_device),
-                            icon = Icons.Rounded.MusicNote,
-                            kind = StudioSeedKind.DEVICE
-                        )
+                add(
+                    StudioSeedChip(
+                        key = "device",
+                        label = context.getString(R.string.addsongs_on_device),
+                        icon = Icons.Rounded.MusicNote,
+                        kind = StudioSeedKind.DEVICE
                     )
-                }
+                )
                 if (profile != null) {
                     if (profile.favorites.isNotEmpty()) {
                         add(
@@ -537,8 +434,7 @@ fun PlaylistStudioScreen(
             if (listeningChips.isNotEmpty()) {
                 item(key = "listening_section") {
                     StudioChipRail(
-                        title = if (localEdition) stringResource(R.string.tab_library)
-                            else stringResource(R.string.studio_from_listening),
+                        title = stringResource(R.string.tab_library),
                         chips = listeningChips,
                         activeKey = activeChip?.key,
                         onChipPicked = { chip ->
@@ -547,27 +443,6 @@ fun PlaylistStudioScreen(
                         modifier = Modifier.animateItem()
                     )
                 }
-            }
-
-            if (!localEdition) item(key = "genre_section") {
-                val genreChips = STUDIO_GENRE_SEEDS.map { genre ->
-                    StudioSeedChip(
-                        key = "genre_${genre.query}",
-                        label = stringResource(genre.labelRes),
-                        icon = Icons.Rounded.MusicNote,
-                        kind = StudioSeedKind.SEARCH,
-                        query = genre.query
-                    )
-                }
-                StudioChipRail(
-                    title = stringResource(R.string.studio_genres_moods),
-                    chips = genreChips,
-                    activeKey = activeChip?.key,
-                    onChipPicked = { chip ->
-                        activeChip = if (activeChip?.key == chip.key) null else chip
-                    },
-                    modifier = Modifier.animateItem()
-                )
             }
 
             // ---- The picked chip's songs ----
@@ -583,40 +458,6 @@ fun PlaylistStudioScreen(
                             .padding(horizontal = 32.dp, vertical = 24.dp)
                             .animateItem()
                     )
-                }
-
-                chipLoading -> item(key = "chip_loading") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 40.dp)
-                            .animateItem(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        LoadingIndicator(modifier = Modifier.size(44.dp))
-                    }
-                }
-
-                chipFailed -> item(key = "chip_failed") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp)
-                            .animateItem(),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = stringResource(R.string.studio_seed_load_failed),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
-                        TextButton(onClick = { chipAttempt++ }) {
-                            Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text(stringResource(R.string.action_retry))
-                        }
-                    }
                 }
 
                 chipSongs.isEmpty() -> item(key = "chip_empty") {
@@ -649,24 +490,6 @@ fun PlaylistStudioScreen(
                     }
                 }
             }
-
-            // ---- Related shelves, one per picked song ----
-            visibleSuggestions.forEach { group ->
-                item(key = "sug_header_${group.seed.id}") {
-                    StudioSectionHeader(
-                        text = stringResource(R.string.studio_because_you_added, group.seed.title),
-                        modifier = Modifier.animateItem()
-                    )
-                }
-                items(group.songs, key = { "sug_${group.seed.id}_${it.id}" }) { song ->
-                    StudioSongRow(
-                        song = song,
-                        isSelected = selected.any { it.id == song.id },
-                        onToggle = { toggleSong(song) },
-                        modifier = Modifier.animateItem()
-                    )
-                }
-            }
         }
     }
 }
@@ -684,33 +507,6 @@ private data class StudioSeedChip(
     val kind: StudioSeedKind,
     val query: String = ""
 )
-
-private data class StudioSuggestionGroup(val seed: Song, val songs: List<Song>)
-
-private data class StudioGenreSeed(val labelRes: Int, val query: String)
-
-/**
- * Curated genre chips. Labels are resources; queries stay English because they
- * are YouTube Music searches, not UI. Approximation is deliberate - see the
- * screen KDoc: nothing this app reads carries genre metadata.
- */
-private val STUDIO_GENRE_SEEDS = listOf(
-    StudioGenreSeed(R.string.genre_pop, "pop hits"),
-    StudioGenreSeed(R.string.genre_hiphop, "hip hop essentials"),
-    StudioGenreSeed(R.string.genre_rnb, "r&b songs"),
-    StudioGenreSeed(R.string.genre_rock, "rock classics"),
-    StudioGenreSeed(R.string.genre_electronic, "electronic music"),
-    StudioGenreSeed(R.string.genre_indie, "indie songs"),
-    StudioGenreSeed(R.string.genre_kpop, "kpop hits"),
-    StudioGenreSeed(R.string.genre_latin, "latin hits"),
-    StudioGenreSeed(R.string.genre_afrobeats, "afrobeats"),
-    StudioGenreSeed(R.string.genre_lofi, "lofi beats"),
-    StudioGenreSeed(R.string.genre_jazz, "jazz essentials"),
-    StudioGenreSeed(R.string.genre_chill, "chill songs")
-)
-
-private const val SUGGESTIONS_PER_PICK = 8
-private const val MAX_SUGGESTION_GROUPS = 8
 
 // ---------------------------------------------------------------------------
 // Pieces

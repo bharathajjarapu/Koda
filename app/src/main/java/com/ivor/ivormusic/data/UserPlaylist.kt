@@ -13,19 +13,13 @@ data class UserPlaylist(
 ) {
     // Helper to convert to PlaylistDisplayItem for UI consistency
     fun toDisplayItem(): PlaylistDisplayItem {
+        val localSongs = songs.filter { it.source == SongSource.LOCAL }
         return PlaylistDisplayItem(
             name = name,
-            // PlaylistDisplayItem.url is the identity field throughout the UI,
-            // and for a local playlist the identity is this id. It is not a URI
-            // and nothing parses it as one - remote playlists put a real URL
-            // here, local ones put a bare id, and every consumer treats the
-            // field as an opaque key.
             url = id,
             uploaderName = "You",
-            itemCount = songs.size,
-            thumbnailUrl = coverUri ?: songs.firstOrNull()?.let { 
-                it.highResThumbnailUrl ?: it.thumbnailUrl ?: it.albumArtUri?.toString() 
-            },
+            itemCount = localSongs.size,
+            thumbnailUrl = coverUri ?: localSongs.firstOrNull()?.albumArtUri?.toString(),
             description = description
         )
     }

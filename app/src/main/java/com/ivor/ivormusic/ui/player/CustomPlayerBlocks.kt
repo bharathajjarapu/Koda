@@ -39,7 +39,6 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
@@ -48,9 +47,6 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
@@ -245,8 +241,8 @@ internal fun CustomPlayerCanvas(
 ) {
     val song by host.viewModel.currentSong.collectAsState()
     val ink = rememberLayoutInk(layout.background)
-    // One decoder for motion artwork: only the first cover may show it.
-    val motionCoverId = layout.blocks.firstOrNull { it.kind == LayoutBlockKind.COVER }?.id
+    // Only the first cover can show lyrics in place of the art.
+    val primaryCoverId = layout.blocks.firstOrNull { it.kind == LayoutBlockKind.COVER }?.id
     Box(modifier = modifier.fillMaxSize()) {
         LayoutBackgroundLayer(
             background = layout.background,
@@ -266,7 +262,7 @@ internal fun CustomPlayerCanvas(
                 block = block,
                 host = host,
                 ink = ink,
-                motionArtwork = block.id == motionCoverId,
+                primaryCover = block.id == primaryCoverId,
             )
         }
     }
@@ -377,11 +373,7 @@ internal fun LayoutBackgroundLayer(
         }
         LayoutBackground.AMBIENT -> Box(modifier.fillMaxSize().background(ink.field)) {
             ChromaticMistBackground(
-                // Not highResThumbnailUrl alone: it is null for every song on
-                // this device, and the mist answers null with a flat field.
-                albumArtUrl = song?.highResThumbnailUrl
-                    ?: song?.thumbnailUrl
-                    ?: song?.albumArtUri?.toString(),
+                albumArtUrl = song?.albumArtUri?.toString(),
                 enabled = ambientEnabled,
                 modifier = Modifier.fillMaxSize()
             )
@@ -389,14 +381,13 @@ internal fun LayoutBackgroundLayer(
         LayoutBackground.SOLID, LayoutBackground.TONAL ->
             Box(modifier.fillMaxSize().background(ink.field))
         LayoutBackground.COVER -> Box(modifier.fillMaxSize().background(scheme.surface)) {
-            val artSong = song?.takeIf { it.thumbnailUrl != null || it.albumArtUri != null }
+            val artSong = song?.takeIf { it.albumArtUri != null }
             if (artSong != null) {
                 PlayerArtwork(
                     song = artSong,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
-                    motionEligible = false
                 )
             }
             // Something for the status bar to sit on, and the surface rising
@@ -420,11 +411,11 @@ internal fun LayoutBackgroundLayer(
 
 /**
  * One block drawn on its own at whatever size it is given, for the editor's
- * style previews: the same pieces as on the screen, with no motion artwork.
+ * style previews.
  */
 @Composable
 internal fun LayoutBlockPreview(block: LayoutBlock, host: LayoutHost, ink: LayoutInk) {
-    LayoutBlockContent(block = block, host = host, ink = ink, motionArtwork = false)
+    LayoutBlockContent(block = block, host = host, ink = ink, primaryCover = false)
 }
 
 @Composable
@@ -432,39 +423,39 @@ private fun LayoutBlockContent(
     block: LayoutBlock,
     host: LayoutHost,
     ink: LayoutInk,
-    motionArtwork: Boolean,
+    primaryCover: Boolean,
 ) {
     // A block in a player's skin is drawn by that player's own pieces; what a
     // skin has no piece for falls back to Koda's block in the skin's colours.
     when (block.skin) {
-        LayoutSkin.HERO -> HeroSkinBlock(block, host, motionArtwork) { skinInk ->
-            GenericBlockContent(block, host, skinInk, motionArtwork)
+        LayoutSkin.HERO -> HeroSkinBlock(block, host, primaryCover) { skinInk ->
+            GenericBlockContent(block, host, skinInk)
         }
-        LayoutSkin.EDITORIAL -> EditorialSkinBlock(block, host, motionArtwork) { skinInk ->
-            GenericBlockContent(block, host, skinInk, motionArtwork)
+        LayoutSkin.EDITORIAL -> EditorialSkinBlock(block, host, primaryCover) { skinInk ->
+            GenericBlockContent(block, host, skinInk)
         }
-        LayoutSkin.CANVAS -> CanvasSkinBlock(block, host, motionArtwork) { skinInk ->
-            GenericBlockContent(block, host, skinInk, motionArtwork)
+        LayoutSkin.CANVAS -> CanvasSkinBlock(block, host, primaryCover) { skinInk ->
+            GenericBlockContent(block, host, skinInk)
         }
-        LayoutSkin.CLASSIC -> ClassicSkinBlock(block, host, motionArtwork) { skinInk ->
-            GenericBlockContent(block, host, skinInk, motionArtwork)
+        LayoutSkin.CLASSIC -> ClassicSkinBlock(block, host) { skinInk ->
+            GenericBlockContent(block, host, skinInk)
         }
-        LayoutSkin.GESTURE -> GestureSkinBlock(block, host, motionArtwork) { skinInk ->
-            GenericBlockContent(block, host, skinInk, motionArtwork)
+        LayoutSkin.GESTURE -> GestureSkinBlock(block, host, primaryCover) { skinInk ->
+            GenericBlockContent(block, host, skinInk)
         }
-        LayoutSkin.BENTO -> BentoSkinBlock(block, host, motionArtwork) { skinInk ->
-            GenericBlockContent(block, host, skinInk, motionArtwork)
+        LayoutSkin.BENTO -> BentoSkinBlock(block, host, primaryCover) { skinInk ->
+            GenericBlockContent(block, host, skinInk)
         }
-        LayoutSkin.STICKER -> StickerSkinBlock(block, host, motionArtwork) { skinInk ->
-            GenericBlockContent(block, host, skinInk, motionArtwork)
+        LayoutSkin.STICKER -> StickerSkinBlock(block, host, primaryCover) { skinInk ->
+            GenericBlockContent(block, host, skinInk)
         }
-        LayoutSkin.MORPH -> MorphSkinBlock(block, host, motionArtwork) { skinInk ->
-            GenericBlockContent(block, host, skinInk, motionArtwork)
+        LayoutSkin.MORPH -> MorphSkinBlock(block, host, primaryCover) { skinInk ->
+            GenericBlockContent(block, host, skinInk)
         }
-        LayoutSkin.DIAL -> DialSkinBlock(block, host, motionArtwork) { skinInk ->
-            GenericBlockContent(block, host, skinInk, motionArtwork)
+        LayoutSkin.DIAL -> DialSkinBlock(block, host, primaryCover) { skinInk ->
+            GenericBlockContent(block, host, skinInk)
         }
-        LayoutSkin.KODA -> GenericBlockContent(block, host, ink, motionArtwork)
+        LayoutSkin.KODA -> GenericBlockContent(block, host, ink)
     }
 }
 
@@ -473,10 +464,9 @@ private fun GenericBlockContent(
     block: LayoutBlock,
     host: LayoutHost,
     ink: LayoutInk,
-    motionArtwork: Boolean,
 ) {
     when (block.kind) {
-        LayoutBlockKind.COVER -> CoverBlock(block, host, ink, motionArtwork)
+        LayoutBlockKind.COVER -> CoverBlock(block, host, ink)
         LayoutBlockKind.TITLE -> TitleBlock(block, host, ink)
         LayoutBlockKind.SCRUBBER -> ScrubberBlock(block, host, ink)
         LayoutBlockKind.TRANSPORT -> TransportBlock(block, host, ink)
@@ -566,7 +556,7 @@ private fun roleColors(color: LayoutColor, ink: LayoutInk): RoleColors {
 @Composable
 internal fun LayoutAction.label(): String = stringResource(
     when (this) {
-        LayoutAction.NONE -> R.string.cpl_action_none
+        LayoutAction.NONE, LayoutAction.RADIO, LayoutAction.DOWNLOAD -> R.string.cpl_action_none
         LayoutAction.PLAY_PAUSE -> R.string.cpl_action_play_pause
         LayoutAction.PREVIOUS -> R.string.cpl_action_previous
         LayoutAction.NEXT -> R.string.cpl_action_next
@@ -578,17 +568,15 @@ internal fun LayoutAction.label(): String = stringResource(
         LayoutAction.QUEUE -> R.string.cpl_action_queue
         LayoutAction.LYRICS -> R.string.cpl_action_lyrics
         LayoutAction.SLEEP_TIMER -> R.string.cpl_action_sleep_timer
-        LayoutAction.RADIO -> R.string.cpl_action_radio
         LayoutAction.STANDBY -> R.string.cpl_action_standby
         LayoutAction.OPTIONS -> R.string.cpl_action_options
         LayoutAction.COLLAPSE -> R.string.cpl_action_collapse
-        LayoutAction.DOWNLOAD -> R.string.cpl_action_download
     }
 )
 
 /** The icon an action shows at rest; play and repeat change with their state. */
 internal fun LayoutAction.icon(): ImageVector = when (this) {
-    LayoutAction.NONE -> Icons.Rounded.Block
+    LayoutAction.NONE, LayoutAction.RADIO, LayoutAction.DOWNLOAD -> Icons.Rounded.Block
     LayoutAction.PLAY_PAUSE -> Icons.Rounded.PlayArrow
     LayoutAction.PREVIOUS -> Icons.Rounded.SkipPrevious
     LayoutAction.NEXT -> Icons.Rounded.SkipNext
@@ -600,11 +588,9 @@ internal fun LayoutAction.icon(): ImageVector = when (this) {
     LayoutAction.QUEUE -> Icons.AutoMirrored.Rounded.QueueMusic
     LayoutAction.LYRICS -> Icons.Rounded.Lyrics
     LayoutAction.SLEEP_TIMER -> Icons.Rounded.Bedtime
-    LayoutAction.RADIO -> Icons.Rounded.Radio
     LayoutAction.STANDBY -> Icons.Rounded.Nightlight
     LayoutAction.OPTIONS -> Icons.Rounded.MoreVert
     LayoutAction.COLLAPSE -> Icons.Rounded.KeyboardArrowDown
-    LayoutAction.DOWNLOAD -> Icons.Rounded.Download
 }
 
 /** What a button needs to know about the player to draw its action's state. */
@@ -615,9 +601,6 @@ internal class LayoutActionState(
     /** On or off for a toggle; null for an action with no state. */
     val checked: Boolean?,
     val repeatOne: Boolean,
-    /** A download in progress, or a file that is already on the device. */
-    val downloading: Boolean = false,
-    val localFile: Boolean = false,
 ) {
     fun iconFor(action: LayoutAction, glyphs: ActionGlyphs = ActionGlyphs.ROUNDED): ImageVector {
         if (glyphs == ActionGlyphs.FILLED) filledGlyph(action, isPlaying, repeatOne)?.let { return it }
@@ -627,8 +610,6 @@ internal class LayoutActionState(
     private fun roundedIconFor(action: LayoutAction): ImageVector = when {
         action == LayoutAction.PLAY_PAUSE && isPlaying -> Icons.Rounded.Pause
         action == LayoutAction.REPEAT && repeatOne -> Icons.Rounded.RepeatOne
-        action == LayoutAction.DOWNLOAD && localFile -> Icons.Rounded.Smartphone
-        action == LayoutAction.DOWNLOAD && checked == true -> Icons.Rounded.CheckCircle
         else -> action.icon()
     }
 }
@@ -656,16 +637,6 @@ internal fun rememberLayoutActionState(action: LayoutAction, host: LayoutHost): 
             val repeat by viewModel.repeatMode.collectAsState()
             LayoutActionState(false, false, repeat != Player.REPEAT_MODE_OFF, repeat == Player.REPEAT_MODE_ONE)
         }
-        LayoutAction.DOWNLOAD -> {
-            val song by viewModel.currentSong.collectAsState()
-            val downloadingIds by viewModel.downloadingIds.collectAsState()
-            val downloadedSongs by viewModel.downloadedSongs.collectAsState()
-            val current = song
-            val local = current != null && viewModel.isLocalOriginal(current)
-            val downloading = current != null && current.id in downloadingIds
-            val downloaded = current != null && downloadedSongs.any { it.id == current.id }
-            LayoutActionState(false, false, downloaded || downloading || local, false, downloading, local)
-        }
         LayoutAction.LYRICS -> LayoutActionState(false, false, host.lyricsOpen, false)
         LayoutAction.SLEEP_TIMER -> LayoutActionState(false, false, host.sleepTimerActive, false)
         else -> LayoutActionState(false, false, null, false)
@@ -684,10 +655,6 @@ internal fun LayoutActionIcon(
 ) {
     when {
         state.buffering -> LoadingIndicator(modifier = modifier, color = androidx.compose.material3.LocalContentColor.current)
-        state.downloading -> androidx.compose.material3.CircularWavyProgressIndicator(
-            modifier = modifier,
-            color = androidx.compose.material3.LocalContentColor.current
-        )
         action == LayoutAction.LIKE -> BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
             LikeBurstIcon(isFavorite = state.checked == true, iconSize = min(maxWidth, maxHeight))
         }
@@ -965,7 +932,7 @@ internal fun LayoutActionButton(
 /* ------------------------------------------------------------------ */
 
 @Composable
-private fun CoverBlock(block: LayoutBlock, host: LayoutHost, ink: LayoutInk, motionArtwork: Boolean) {
+private fun CoverBlock(block: LayoutBlock, host: LayoutHost, ink: LayoutInk) {
     val song by host.viewModel.currentSong.collectAsState()
     val isPlaying by host.viewModel.isPlaying.collectAsState()
     val shape = block.shape.composeShape()
@@ -1000,14 +967,13 @@ private fun CoverBlock(block: LayoutBlock, host: LayoutHost, ink: LayoutInk, mot
                 .clip(shape)
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
-            val artSong = song?.takeIf { it.thumbnailUrl != null || it.albumArtUri != null }
+            val artSong = song?.takeIf { it.albumArtUri != null }
             if (artSong != null) {
                 PlayerArtwork(
                     song = artSong,
                     contentDescription = stringResource(R.string.cpl_block_cover),
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
-                    motionEligible = motionArtwork
                 )
             } else {
                 Icon(

@@ -10,6 +10,8 @@ import androidx.media3.session.SessionToken
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.ivor.ivormusic.service.MusicService
+import com.ivor.ivormusic.service.forSessionArtwork
+import com.ivor.ivormusic.service.isDeviceMediaUri
 import com.ivor.ivormusic.util.KLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.guava.await
@@ -54,7 +56,7 @@ data class PlayerWidgetSnapshot(
     val repeatMode: Int,
     /** The next few queue entries, in play order, for the Lineup widget. */
     val upNext: List<UpNextEntry>,
-    /** The playing row's media id (a YouTube video id for streams). */
+    /** The playing row's media id. */
     val mediaId: String?,
     /** The playing row's album, when the metadata carries one. */
     val album: String?,
@@ -170,7 +172,7 @@ object PlayerWidgetStore {
                 title = json.optString("title", "").takeIf { it.isNotBlank() },
                 artist = json.optString("artist", "").takeIf { it.isNotBlank() },
                 artworkUri = json.optString("artwork", "").takeIf { it.isNotBlank() }
-                    ?.let(Uri::parse),
+                    ?.let(Uri::parse).forSessionArtwork(),
                 positionMs = json.optLong("position", 0L),
                 durationMs = json.optLong("duration", 0L),
                 hasNext = json.optBoolean("hasNext", false),
@@ -214,6 +216,7 @@ internal object PlayerWidgetReader {
     private var artworkCache: Pair<String, Bitmap>? = null
 
     suspend fun loadArtwork(context: Context, uri: Uri, sizePx: Int): Bitmap? {
+        if (!uri.isDeviceMediaUri()) return null
         val key = "$uri@$sizePx"
         artworkCache?.let { (cachedKey, bitmap) -> if (cachedKey == key) return bitmap }
         return try {
@@ -266,7 +269,7 @@ internal fun Player.toWidgetSnapshot(): PlayerWidgetSnapshot {
         isPlaying = playWhenReady,
         title = mediaMetadata.title?.toString()?.takeIf { it.isNotBlank() },
         artist = mediaMetadata.artist?.toString()?.takeIf { it.isNotBlank() },
-        artworkUri = mediaMetadata.artworkUri?.takeIf { it.toString().isNotBlank() },
+        artworkUri = mediaMetadata.artworkUri.forSessionArtwork(),
         positionMs = currentPosition.coerceAtLeast(0L),
         durationMs = duration.takeIf { it > 0 } ?: 0L,
         hasNext = hasNextMediaItem(),

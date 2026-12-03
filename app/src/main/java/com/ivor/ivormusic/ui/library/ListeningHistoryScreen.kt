@@ -13,7 +13,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.expandVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +29,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.SegmentedListItem
@@ -91,7 +89,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -141,14 +138,6 @@ private data class HistoryDay(
 /**
  * The listening history: every song that has played, newest first.
  *
- * Video mode has had `VideoHistoryContent` since the beginning and music had no
- * equivalent, which is the asymmetry people notice fastest - it is the same app
- * in two modes and one of them forgot. The data was never the missing part:
- * `StatsRepository` has recorded plays all along, and the statistics screen, the
- * Library's recently-played rail, its "Most played" sort and the taste profile
- * behind recommendations are all already built on it. This is the surface that
- * lets someone see the log itself and play something again.
- *
  * **It is a log, not a list of songs, and the design follows from that.** The
  * same song on repeat writes an entry every time, so an honest chronological
  * list of a single evening is mostly one title over and over. Consecutive plays
@@ -158,9 +147,7 @@ private data class HistoryDay(
  * playing last Tuesday" is the question this screen exists to answer - so rows
  * sit under sticky day headers that carry that day's totals.
  *
- * **Everything here is local and works signed out.** Nothing is fetched, there
- * is no account path and no empty-because-offline state; the file either has
- * entries or it does not.
+ * The log is stored locally on the device.
  */
 @OptIn(
     ExperimentalMaterial3Api::class,
@@ -575,18 +562,7 @@ private fun buildHistoryDays(
 }
 
 private fun resolveSong(entry: PlayHistoryEntry, localById: Map<String, Song>): Song? =
-    if (entry.source == SongSource.LOCAL) {
-        localById[entry.songId]
-    } else {
-        Song.fromYouTube(
-            videoId = entry.songId,
-            title = entry.title,
-            artist = entry.artist,
-            album = entry.album,
-            duration = entry.duration,
-            thumbnailUrl = entry.thumbnailUrl
-        )
-    }
+    if (entry.source == SongSource.LOCAL) localById[entry.songId] else null
 
 /** Epoch day in the device's local timezone, matching StatsRepository. */
 private fun localEpochDay(timestamp: Long): Long =
@@ -989,9 +965,7 @@ private fun HistoryArtwork(run: HistoryRun) {
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.size(52.dp)
     ) {
-        val model = run.song?.highResThumbnailUrl
-            ?: run.entry.thumbnailUrl
-            ?: run.song?.albumArtUri?.toString()
+        val model = run.song?.albumArtUri
         if (model != null) {
             coil.compose.AsyncImage(
                 model = model,

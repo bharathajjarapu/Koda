@@ -183,7 +183,7 @@ private fun LyricsShareScreen(request: LyricsShareRequest, onClose: () -> Unit) 
     val fallbackSeed = MaterialTheme.colorScheme.primary
     val seed = rememberArtworkSeed(
         enabled = true,
-        albumArtUri = song.albumArtUri?.toString() ?: song.highResThumbnailUrl ?: song.thumbnailUrl,
+        albumArtUri = song.albumArtUri?.toString() ?: song.thumbnailUrl,
     ) ?: fallbackSeed
     val scheme = animatedScheme(remember(seed) { buildSeedColorScheme(seed, dark = true, style = PaletteStyle.TONAL_SPOT) })
     val lyricsFont: FontFamily? = remember(request.lines) {

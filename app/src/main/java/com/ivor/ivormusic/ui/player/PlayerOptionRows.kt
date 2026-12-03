@@ -31,11 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,19 +46,10 @@ import com.ivor.ivormusic.ui.components.SongArtwork
  * One file rather than a copy each, for the reason `QueueReorder.kt` is one
  * file: the two sheets are opened by different gestures on different screens
  * and must not drift into two different-looking menus, but only the *rows* are
- * the same - what goes in them is each sheet's own business. It matches
- * `VideoOptionsSheet`'s rows on the video side, so the same gesture produces a
- * recognisably similar sheet in both modes.
+ * the same on both music sheets.
  *
- * It holds three shapes now, not one, and which a sheet reaches for is about
- * what the sheet is. [OptionRow] is a list line: a long-press menu of one-shot
- * actions on some row in a list. [OptionTile] and [OptionUtility] are a control
- * panel: the now-playing sheet is opened *from* the player, on the song already
- * playing, and the things in it are pressed and toggled rather than read - so
- * the four common actions are filled tiles under the thumb, and the occasional
- * ones sit unfilled on the same columns beneath them. The destinations there
- * are [OptionRow]s, because a name is the label. The vocabulary stays shared so
- * the two sheets cannot drift into two different-looking menus.
+ * [OptionTile] puts the current song's primary actions within reach.
+ * [OptionRow] leaves room for destination names and descriptions.
  */
 
 /**
@@ -191,22 +178,7 @@ internal fun OptionRow(
     }
 }
 
-/**
- * One action as a tile: a 24dp icon over a one-word label, sized to sit four
- * across in a row.
- *
- * **A tile is for an action that is used, not read.** The rows above are a list
- * you scan once; these are the four things someone opens the player's overflow
- * to *press*, and at four across they are all reachable with one thumb without
- * the sheet growing. [selected] is the state of a toggle - liked, downloaded -
- * carried by the container rather than a tick, so the state is legible from
- * across the sheet; the shape squares off as it fills, the same selection
- * language as the app's connected [androidx.compose.material3.ToggleButton]
- * groups.
- *
- * The label sits on two lines at most, because the tile's width is a quarter of
- * the sheet and a large display scale is exactly where one line would clip.
- */
+/** An icon and short label for a primary action. [selected] marks a liked song. */
 @Composable
 internal fun OptionTile(
     icon: ImageVector,
@@ -214,9 +186,6 @@ internal fun OptionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
-    enabled: Boolean = true,
-    /** Replaces the icon while the action is in flight (a download starting). */
-    loading: Boolean = false,
 ) {
     val corner by animateDpAsState(
         targetValue = if (selected) 16.dp else 26.dp,
@@ -241,7 +210,6 @@ internal fun OptionTile(
     Surface(
         onClick = onClick,
         modifier = modifier.heightIn(min = 86.dp),
-        enabled = enabled,
         shape = RoundedCornerShape(corner),
         color = container,
         contentColor = content
@@ -251,19 +219,12 @@ internal fun OptionTile(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            if (loading) {
-                LoadingIndicator(
-                    modifier = Modifier.size(24.dp),
-                    color = accent
-                )
-            } else {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(24.dp)
+            )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = label,
@@ -275,74 +236,6 @@ internal fun OptionTile(
                 overflow = TextOverflow.Ellipsis
             )
         }
-    }
-}
-
-/**
- * A secondary action: an icon over a short label, straight on the sheet with no
- * container of its own.
- *
- * **Laid on the same columns as the [OptionTile]s above it.** The sheet's
- * actions form one grid - four filled tiles, then a row of these - so every
- * icon centre lines up with the one above it and the eye reads two rows of
- * one panel rather than a second, differently shaped widget. The difference in
- * emphasis is carried by the fill alone: tiles are the things this sheet is
- * opened to press, these are the ones reached for now and then, and a second
- * row of filled containers would give the panel two loud bands. The press
- * still has a rounded ripple, so the touch target is the whole column.
- *
- * [quiet] mutes the icon for the one action that takes something away.
- */
-@Composable
-internal fun OptionUtility(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    /** Read instead of [label] by accessibility services, where it says more. */
-    contentDescription: String? = null,
-    quiet: Boolean = false,
-) {
-    Column(
-        modifier = modifier
-            .heightIn(min = 64.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .then(
-                if (contentDescription != null) {
-                    Modifier.clearAndSetSemantics {
-                        this.contentDescription = contentDescription
-                        role = Role.Button
-                    }
-                } else {
-                    Modifier
-                }
-            )
-            .padding(horizontal = 4.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (quiet) {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            // Two lines, for the same reason as a tile's: a quarter of the
-            // sheet at a large display scale is where one line would clip.
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 

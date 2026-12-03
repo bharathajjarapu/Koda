@@ -43,9 +43,7 @@ import kotlin.math.sin
  * time. That ordering is deliberate twice over: `addMediaItems` does not
  * interrupt the item already playing, and building the surrounding queue from
  * the live timeline at swap time rather than from a snapshot taken at fade
- * start means a queue edited during the fade - or an item replaced by the
- * prefetcher, which happens constantly - lands correctly instead of being
- * reverted.
+ * start preserves queue edits made during the fade.
  *
  * **The curve is equal power.** `ExoPlayer.volume` is a linear amplitude
  * scalar and power goes as amplitude squared, so cosine out against sine in
@@ -239,8 +237,7 @@ class CrossfadeEngine(
      *
      * Registered on both engines it would fire twice, and the standby's events
      * are meaningless to the service: the standby transitions into a single
-     * item it was handed directly, which is not a queue advance and must not
-     * drive validation or prefetching. The listener moves with [active]
+     * item it was handed directly. The listener moves with [active]
      * instead, and [onActiveChanged] is the signal that a swap happened, since
      * the incoming player never emits a transition of its own.
      */
@@ -633,8 +630,7 @@ class CrossfadeEngine(
      * The queue is rebuilt here rather than at fade start: `addMediaItems` does
      * not disturb the item already playing, and reading the surrounding items
      * from the outgoing timeline *now* picks up anything that changed during
-     * the fade - a reorder, a removal, or one of the prefetcher's
-     * `replaceMediaItem` calls.
+     * the fade, including a reorder or removal.
      */
     private fun completeSwap(
         outgoing: ExoPlayer,

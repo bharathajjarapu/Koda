@@ -24,8 +24,8 @@ import com.ivor.ivormusic.ui.player.OptionRowTrailing
 
 /** What a tap on a song's artist name leads to. */
 internal sealed interface ArtistTap {
-    /** One artist's page; [id] is its channel when known, else the page searches by name. */
-    data class Open(val name: String, val id: String?) : ArtistTap
+    /** One artist's page, identified by the name on the device. */
+    data class Open(val name: String) : ArtistTap
 
     /** A song by several artists, tapped on their joined name: ask which one. */
     data class Choose(val credits: List<ArtistCredit>) : ArtistTap
@@ -34,21 +34,18 @@ internal sealed interface ArtistTap {
 /**
  * Where a tap on [tapped] goes, for a song credited to [credits].
  *
- * A collaboration's artist line is every name joined ("Calvin Harris, Dua
- * Lipa"), and opening it used to search for that whole string, which lands on
- * one of them or neither (#373). Now a tap that names one credited artist
- * opens exactly that channel, and a tap on the joined line asks which. A song
- * without credits - a device file, a row saved before they were kept - opens
- * by name as it always did.
+ * A tap that names one credited artist opens that artist. A tap on the
+ * joined names of a collaboration opens the chooser. A song without credits
+ * opens by its display name.
  */
 internal fun resolveArtistTap(tapped: String, credits: List<ArtistCredit>): ArtistTap {
     val name = tapped.trim()
     credits.firstOrNull { it.name.equals(name, ignoreCase = true) }
-        ?.let { return ArtistTap.Open(it.name, it.id) }
+        ?.let { return ArtistTap.Open(it.name) }
     return when {
         credits.size >= 2 -> ArtistTap.Choose(credits)
-        credits.size == 1 -> ArtistTap.Open(credits[0].name, credits[0].id)
-        else -> ArtistTap.Open(name, null)
+        credits.size == 1 -> ArtistTap.Open(credits[0].name)
+        else -> ArtistTap.Open(name)
     }
 }
 

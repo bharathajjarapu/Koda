@@ -25,7 +25,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.ivor.ivormusic.R
-import com.ivor.ivormusic.data.googleImageAtSize
 import com.ivor.ivormusic.ui.components.VideoThumbnail
 
 /**
@@ -144,9 +143,7 @@ internal fun PlaylistSideCover(
     ) {
         if (heroArt != null) {
             VideoThumbnail(
-                thumbnailUrl = heroArt,
-                highResThumbnailUrl = googleImageAtSize(heroArt, HERO_COVER_PX)
-                    ?.takeIf { it != heroArt },
+                model = heroArt,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 showProgress = false,

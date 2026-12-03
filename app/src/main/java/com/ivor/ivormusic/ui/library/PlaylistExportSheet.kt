@@ -40,8 +40,7 @@ import com.ivor.ivormusic.ui.components.segmentedColorsOver
 
 /**
  * Which file a playlist is written out as. Two rows rather than a format
- * setting: the choice depends on where the file is going, which is a fresh
- * question each time, and each row says where its file can go.
+ * setting because the choice depends on where the file is going.
  *
  * @param onPick true for CSV, false for m3u8.
  */
@@ -83,14 +82,12 @@ internal fun PlaylistExportSheet(
                 index = 0,
                 icon = Icons.AutoMirrored.Rounded.QueueMusic,
                 title = stringResource(R.string.pl_export_m3u),
-                subtitle = stringResource(R.string.pl_export_m3u_sub),
                 onClick = { onPick(false) },
             )
             ExportRow(
                 index = 1,
                 icon = Icons.Rounded.TableChart,
                 title = stringResource(R.string.pl_export_csv),
-                subtitle = stringResource(R.string.pl_export_csv_sub),
                 onClick = { onPick(true) },
             )
             Spacer(Modifier.height(4.dp))
@@ -104,7 +101,6 @@ private fun ExportRow(
     index: Int,
     icon: ImageVector,
     title: String,
-    subtitle: String,
     onClick: () -> Unit,
 ) {
     SegmentedListItem(
@@ -121,7 +117,6 @@ private fun ExportRow(
                 Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null) }
             }
         },
-        supportingContent = { Text(subtitle) },
     ) {
         Text(title, fontWeight = FontWeight.SemiBold)
     }

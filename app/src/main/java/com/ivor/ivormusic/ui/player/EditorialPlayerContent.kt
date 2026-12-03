@@ -46,14 +46,10 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Smartphone
-import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -108,7 +104,6 @@ import com.ivor.ivormusic.data.MusicQueueItem
 import com.ivor.ivormusic.data.Song
 import com.ivor.ivormusic.data.isUnknownArtist
 import com.ivor.ivormusic.data.isUnknownTitle
-import com.ivor.ivormusic.data.PlaylistDisplayItem
 import com.ivor.ivormusic.data.queuePlaylistDateText
 import com.ivor.ivormusic.data.playerlayout.BlockShape
 import com.ivor.ivormusic.data.playerlayout.ButtonLook
@@ -149,12 +144,8 @@ fun EditorialPlayerSheetContent(
     viewModel: PlayerViewModel,
     ambientBackground: Boolean = true,
     onCollapse: () -> Unit,
-    onLoadMore: () -> Unit = {},
     onArtistClick: (String) -> Unit = {},
-    /** Hand this song to the video player; null where there is no video pipeline. */
-    onWatchAsVideo: (() -> Unit)? = null,
     onAlbumClick: (String) -> Unit = {},
-    onOpenAlbum: (com.ivor.ivormusic.data.PlaylistDisplayItem) -> Unit = {}
 ) {
     // Back is handled once by ExpandablePlayer, which previews the collapse
     // as a gesture instead of firing at the end of one. A BackHandler here
@@ -173,7 +164,6 @@ fun EditorialPlayerSheetContent(
     val currentQueueItemId by viewModel.currentQueueItemId.collectAsState()
     val isFavorite by viewModel.isCurrentSongLiked.collectAsState()
     val lyricsResult by viewModel.lyricsResult.collectAsState()
-    val isLoadingMore by viewModel.isLoadingMore.collectAsState()
 
     var showQueue by rememberPlayerQueueOpen()
     var showLyrics by remember { mutableStateOf(false) }
@@ -207,8 +197,6 @@ fun EditorialPlayerSheetContent(
                     onRemoveItem = { item -> viewModel.removeQueueItem(item.id) },
                     onMoveSong = { from, to -> viewModel.moveQueueItem(from, to) },
                     onUndoRemove = { viewModel.undoQueueRemoval() },
-                    onLoadMore = onLoadMore,
-                    isLoadingMore = isLoadingMore,
                     onCollapse = onCollapse,
                     onBackToPlayer = { showQueue = false },
                     onSaveQueue = { name, description, onSaved ->
@@ -241,10 +229,6 @@ fun EditorialPlayerSheetContent(
                     onToggleShuffle = { viewModel.toggleShuffle() },
                     onToggleRepeat = { viewModel.toggleRepeat() },
                     onFavoriteToggle = { viewModel.toggleCurrentSongLike() },
-                    onDownloadToggle = { currentSong?.let { viewModel.toggleDownload(it) } },
-                    isDownloaded = currentSong?.let { viewModel.isDownloaded(it.id) } ?: false,
-                    isDownloading = currentSong?.let { viewModel.isDownloading(it.id) } ?: false,
-                    isLocalOriginal = currentSong?.let { viewModel.isLocalOriginal(it) } ?: false,
                     onCollapse = onCollapse,
                     onShowQueue = { showQueue = true },
                     onShowOptions = { showOptions = true },
@@ -266,9 +250,7 @@ fun EditorialPlayerSheetContent(
                 viewModel = viewModel,
                 onDismiss = { showOptions = false },
                 onArtistClick = onArtistClick,
-                onWatchAsVideo = onWatchAsVideo,
                 onAlbumClick = onAlbumClick,
-                onOpenAlbum = onOpenAlbum
             )
         }
     }
@@ -296,10 +278,6 @@ private fun EditorialNowPlayingView(
     onToggleShuffle: () -> Unit,
     onToggleRepeat: () -> Unit,
     onFavoriteToggle: (Boolean) -> Unit,
-    onDownloadToggle: () -> Unit,
-    isDownloaded: Boolean,
-    isDownloading: Boolean,
-    isLocalOriginal: Boolean,
     onCollapse: () -> Unit,
     onShowQueue: () -> Unit,
     onShowOptions: () -> Unit,
@@ -629,33 +607,6 @@ private fun EditorialNowPlayingView(
                     ) {
                         LikeBurstIcon(isFavorite = isFavorite, iconSize = 20.dp)
                     }
-                    if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) {
-                        EditorialChip(
-                            checked = isDownloaded || isDownloading,
-                            onClick = { if (!isDownloading && !isLocalOriginal) onDownloadToggle() },
-                            accent = accent,
-                            field = field,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .captureAs("editorial.download", 51) { editorialButton(LayoutAction.DOWNLOAD, ButtonLook.OUTLINED) }
-                        ) {
-                            when {
-                                isLocalOriginal -> Icon(
-                                    Icons.Rounded.Smartphone, "Local File",
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                isDownloading -> CircularWavyProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = field
-                                )
-                                else -> Icon(
-                                    if (isDownloaded) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
-                                    if (isDownloaded) "Downloaded" else "Download",
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
                     EditorialChip(
                         checked = shuffleModeEnabled,
                         onClick = onToggleShuffle,
@@ -793,7 +744,7 @@ internal fun EditorialDieCutArt(
                 .styleWheelHold(styleWheel),
             contentAlignment = Alignment.Center
         ) {
-            val artSong = currentSong?.takeIf { it.thumbnailUrl != null || it.albumArtUri != null }
+            val artSong = currentSong?.takeIf { it.albumArtUri != null }
             if (artSong != null) {
                 PlayerArtwork(
                     song = artSong,
@@ -882,8 +833,6 @@ internal fun EditorialQueueView(
     currentQueueItemId: String?,
     onQueueItemClick: (MusicQueueItem) -> Unit,
     onRemoveItem: (MusicQueueItem) -> Unit,
-    onLoadMore: () -> Unit,
-    isLoadingMore: Boolean,
     onCollapse: () -> Unit,
     onBackToPlayer: () -> Unit,
     field: Color,
@@ -1023,7 +972,6 @@ internal fun EditorialQueueView(
                                 // long queue a number says nothing about what is
                                 // coming (#373). The thumbnail only, asked for at
                                 // the size drawn - a queue can hold thousands.
-                                val coverPx = with(LocalDensity.current) { 44.dp.roundToPx() }
                                 Box(
                                     modifier = Modifier
                                         .size(44.dp)
@@ -1031,9 +979,8 @@ internal fun EditorialQueueView(
                                         .background(accent.copy(alpha = 0.15f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    coil.compose.AsyncImage(
-                                        model = com.ivor.ivormusic.data.googleImageAtSize(song.thumbnailUrl, coverPx)
-                                            ?: song.albumArtUri,
+                                    com.ivor.ivormusic.ui.components.SongArtwork(
+                                        song = song,
                                         contentDescription = null,
                                         contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                         modifier = Modifier.matchParentSize()
@@ -1097,48 +1044,6 @@ internal fun EditorialQueueView(
                     }
                 }
 
-                if (!com.ivor.ivormusic.BuildConfig.LOCAL_EDITION) item(key = "editorial_load_more") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 20.dp)
-                            .navigationBarsPadding(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Surface(
-                            onClick = onLoadMore,
-                            enabled = !isLoadingMore,
-                            shape = RoundedCornerShape(50),
-                            color = accent,
-                            contentColor = field
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 32.dp, vertical = 14.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (isLoadingMore) {
-                                    LoadingIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        color = field,
-                                        polygons = listOf(
-                                            MaterialShapes.Cookie9Sided,
-                                            MaterialShapes.Pill,
-                                            MaterialShapes.Sunny
-                                        )
-                                    )
-                                } else {
-                                    Text(
-                                        text = "MORE",
-                                        style = MaterialTheme.typography.labelLarge.copy(
-                                            letterSpacing = 3.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
     }
@@ -1365,7 +1270,7 @@ internal fun EditorialWordPill(
 internal fun EditorialSkinBlock(
     block: LayoutBlock,
     host: LayoutHost,
-    motionArtwork: Boolean,
+    primaryCover: Boolean,
     fallback: @Composable (LayoutInk) -> Unit,
 ) {
     val field = MaterialTheme.colorScheme.primaryContainer
@@ -1376,7 +1281,7 @@ internal fun EditorialSkinBlock(
             val isPlaying by host.viewModel.isPlaying.collectAsState()
             val swipe = host.swipeToSkip
             // Editorial shows the lyrics where the die-cut was.
-            val showLyrics = host.lyricsOpen && motionArtwork
+            val showLyrics = host.lyricsOpen && primaryCover
             Box(
                 modifier = Modifier
                     .fillMaxSize()

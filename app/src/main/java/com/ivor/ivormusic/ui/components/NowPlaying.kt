@@ -42,7 +42,7 @@ import com.ivor.ivormusic.R
 import com.ivor.ivormusic.ui.theme.onMediaScrim
 
 /**
- * What the players hold right now, for every list that marks the current row.
+ * What the music player holds right now, for every list that marks the current row.
  *
  * One instance is provided at the theme root and updated in place. A row
  * never reads [mediaId] or [playing] directly: it derives a boolean for its
@@ -55,21 +55,13 @@ class NowPlayingState {
         private set
     var playing by mutableStateOf(false)
         private set
-    var videoId by mutableStateOf<String?>(null)
-        private set
-    var videoPlaying by mutableStateOf(false)
-        private set
 
     fun update(
         mediaId: String?,
         playing: Boolean,
-        videoId: String?,
-        videoPlaying: Boolean,
     ) {
         if (this.mediaId != mediaId) this.mediaId = mediaId
         if (this.playing != playing) this.playing = playing
-        if (this.videoId != videoId) this.videoId = videoId
-        if (this.videoPlaying != videoPlaying) this.videoPlaying = videoPlaying
     }
 }
 
@@ -83,14 +75,13 @@ val LocalNowPlaying = compositionLocalOf { NowPlayingState() }
 private data class NowPlayingMatch(val current: Boolean, val playing: Boolean)
 
 @Composable
-private fun rememberNowPlayingMatch(mediaId: String?, video: Boolean): State<NowPlayingMatch> {
+private fun rememberNowPlayingMatch(mediaId: String?): State<NowPlayingMatch> {
     val state = LocalNowPlaying.current
-    return remember(state, mediaId, video) {
+    return remember(state, mediaId) {
         derivedStateOf(structuralEqualityPolicy()) {
             val id = mediaId?.takeIf { it.isNotBlank() }
-            val current = id != null && id == if (video) state.videoId else state.mediaId
-            val running = if (video) state.videoPlaying else state.playing
-            NowPlayingMatch(current = current, playing = current && running)
+            val current = id != null && id == state.mediaId
+            NowPlayingMatch(current = current, playing = current && state.playing)
         }
     }
 }
@@ -98,7 +89,7 @@ private fun rememberNowPlayingMatch(mediaId: String?, video: Boolean): State<Now
 /** True when [mediaId] is the song the music player is on. */
 @Composable
 fun isNowPlayingSong(mediaId: String?): Boolean {
-    val match by rememberNowPlayingMatch(mediaId, video = false)
+    val match by rememberNowPlayingMatch(mediaId)
     return match.current
 }
 
@@ -107,13 +98,13 @@ fun isNowPlayingSong(mediaId: String?): Boolean {
  * playing, [resting] otherwise.
  */
 @Composable
-fun nowPlayingTitleColor(mediaId: String?, resting: Color, video: Boolean = false): Color {
-    val match by rememberNowPlayingMatch(mediaId, video)
+fun nowPlayingTitleColor(mediaId: String?, resting: Color): Color {
+    val match by rememberNowPlayingMatch(mediaId)
     return if (match.current) MaterialTheme.colorScheme.primary else resting
 }
 
 /**
- * The equalizer mark for the current song or video.
+ * The equalizer mark for the current song.
  *
  * Laid over artwork, it sits on [androidx.compose.material3.ColorScheme.scrim]
  * so the bars stay readable on any cover. The bars themselves animate in the
@@ -125,14 +116,13 @@ fun NowPlayingMark(
     modifier: Modifier = Modifier,
     onArtwork: Boolean = true,
     barSize: Dp = 20.dp,
-    video: Boolean = false,
     currentOccurrence: Boolean? = null
 ) {
     val match = if (currentOccurrence == null) {
-        rememberNowPlayingMatch(mediaId, video).value
+        rememberNowPlayingMatch(mediaId).value
     } else {
         val state = LocalNowPlaying.current
-        NowPlayingMatch(currentOccurrence, currentOccurrence && if (video) state.videoPlaying else state.playing)
+        NowPlayingMatch(currentOccurrence, currentOccurrence && state.playing)
     }
     AnimatedVisibility(
         visible = match.current,
@@ -185,19 +175,14 @@ fun PlayingBars(
 
 /**
  * Bars for a queue slot that already knows it is the current occurrence.
- * [video] reads the video player, so a music queue and a video queue do not
- * share a play/pause flag.
  */
 @Composable
 fun NowPlayingInlineBars(
     modifier: Modifier = Modifier,
     color: Color = androidx.compose.material3.LocalContentColor.current,
-    video: Boolean = false,
 ) {
     val state = LocalNowPlaying.current
-    val playing by remember(state, video) {
-        derivedStateOf { if (video) state.videoPlaying else state.playing }
-    }
+    val playing = state.playing
     val description = stringResource(
         if (playing) R.string.cd_song_now_playing else R.string.cd_song_paused
     )

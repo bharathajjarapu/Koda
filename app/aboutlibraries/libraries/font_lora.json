@@ -1,0 +1,15 @@
+{
+  "uniqueId": "fonts.google:lora",
+  "artifactVersion": "",
+  "name": "Lora",
+  "description": "Lora typeface, bundled with the app.",
+  "website": "https://github.com/cyrealtype/Lora-Cyrillic",
+  "developers": [
+    {
+      "name": "The Lora Project Authors"
+    }
+  ],
+  "licenses": [
+    "ofl_lora"
+  ]
+}

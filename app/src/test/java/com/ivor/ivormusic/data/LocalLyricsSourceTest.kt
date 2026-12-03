@@ -140,47 +140,24 @@ class LocalLyricsSourceTest {
     }
 
     @Test
-    fun repositoryReturnsLocalLyricsBeforeCallingRemoteProviders() = runBlocking {
+    fun repositoryReturnsLocalLyrics() = runBlocking {
         val audio = temporaryFolder.newFile("Track.mp3")
         temporaryFolder.newFile("Track.lrc").writeText("[00:01.00]Stored here")
-        var remoteCalled = false
-        val remote = recordingProvider { remoteCalled = true }
-        val repository = LyricsRepository(
-            wordProviders = listOf(remote),
-            fallbackProviders = emptyList()
-        )
+        val repository = LyricsRepository()
 
         val result = repository.fetchLyrics(localSong(audio)) as LyricsResult.Success
 
         assertEquals("Stored here", result.lines.single().text)
-        assertEquals(false, remoteCalled)
     }
 
     @Test
-    fun localOnlyRequestDoesNotCallRemoteProvidersWhenLocalLyricsAreMissing() = runBlocking {
+    fun repositoryReturnsNotFoundWhenLocalLyricsAreMissing() = runBlocking {
         val audio = temporaryFolder.newFile("Track.mp3")
-        var remoteCalled = false
-        val remote = recordingProvider { remoteCalled = true }
-        val repository = LyricsRepository(
-            wordProviders = listOf(remote),
-            fallbackProviders = listOf(remote),
-            localLyricsSource = LocalLyricsSource { null }
-        )
+        val repository = LyricsRepository(localLyricsSource = LocalLyricsSource { null })
 
         val result = repository.fetchLyrics(localSong(audio), allowRemote = false)
 
         assertEquals(LyricsResult.NotFound, result)
-        assertEquals(false, remoteCalled)
-    }
-
-    private fun recordingProvider(onFetch: () -> Unit) = object : RemoteLyricsProvider {
-        override val name = "test"
-        override val priority = 0
-
-        override suspend fun fetch(request: LyricsRequest): ParsedLyrics? {
-            onFetch()
-            return ParsedLyrics(listOf(LrcLine(0L, "Remote")), LyricsSyncType.LINE)
-        }
     }
 
     private fun localSong(file: java.io.File) = Song(
