@@ -7,6 +7,7 @@ app/src/main/java/com/discord/socialsdk/rpc/IDiscordRpcConnection.java
 app/src/main/java/com/discord/socialsdk/rpc/IDiscordRpcService.java
 app/src/main/java/com/ivor/ivormusic/data/ArtistItem.kt
 app/src/main/java/com/ivor/ivormusic/data/ArtistPage.kt
+app/src/main/java/com/ivor/ivormusic/data/ArtistPhotoCache.kt
 app/src/main/java/com/ivor/ivormusic/data/BrandChannel.kt
 app/src/main/java/com/ivor/ivormusic/data/CacheManager.kt
 app/src/main/java/com/ivor/ivormusic/data/ChannelBell.kt
@@ -188,10 +189,13 @@ app/src/main/java/com/ivor/ivormusic/ui/channel/ChannelViewModel.kt
 app/src/main/java/com/ivor/ivormusic/ui/channel/CreatorHeader.kt
 app/src/main/java/com/ivor/ivormusic/ui/components/AvatarImage.kt
 app/src/main/java/com/ivor/ivormusic/ui/components/ConnectionAdviceCard.kt
+app/src/main/java/com/ivor/ivormusic/ui/components/FloatingTopBar.kt
 app/src/main/java/com/ivor/ivormusic/ui/components/LocalOnlyNotice.kt
 app/src/main/java/com/ivor/ivormusic/ui/components/ModeMorphButton.kt
 app/src/main/java/com/ivor/ivormusic/ui/components/MusicVideoToggle.kt
+app/src/main/java/com/ivor/ivormusic/ui/components/ReleaseLabels.kt
 app/src/main/java/com/ivor/ivormusic/ui/components/RichTextBody.kt
+app/src/main/java/com/ivor/ivormusic/ui/components/Skeleton.kt
 app/src/main/java/com/ivor/ivormusic/ui/components/ThumbnailBadge.kt
 app/src/main/java/com/ivor/ivormusic/ui/downloads/DownloadedPlaylistCard.kt
 app/src/main/java/com/ivor/ivormusic/ui/downloads/DownloadsScreen.kt
@@ -292,6 +296,7 @@ app/src/main/java/com/ivor/ivormusic/video/core/VideoQualityPick.kt
 app/src/main/java/com/ivor/ivormusic/video/core/VideoRecoveryPolicy.kt
 app/src/main/java/com/ivor/ivormusic/work/UploadCheckWorker.kt
 app/src/main/res/drawable/ic_download_notification.xml
+app/src/main/res/drawable/ic_download_tracker_music.xml
 app/src/main/res/drawable/ic_download_tracker_video.xml
 app/src/main/res/drawable/ic_media_forward_10.xml
 app/src/main/res/drawable/ic_media_forward_15.xml
@@ -396,6 +401,7 @@ app/src/test/java/com/ivor/ivormusic/service/LastFmPlaybackTrackerTest.kt
 app/src/test/java/com/ivor/ivormusic/service/ListenBrainzPlaybackTrackerTest.kt
 app/src/test/java/com/ivor/ivormusic/service/MusicSourceReplacementTest.kt
 app/src/test/java/com/ivor/ivormusic/ui/channel/ChannelSearchSortTest.kt
+app/src/test/java/com/ivor/ivormusic/ui/components/FloatingTopBarStateTest.kt
 app/src/test/java/com/ivor/ivormusic/ui/downloads/DownloadSizeFormattingTest.kt
 app/src/test/java/com/ivor/ivormusic/ui/home/RecentAlbumsTest.kt
 app/src/test/java/com/ivor/ivormusic/ui/home/SpeedDialTest.kt

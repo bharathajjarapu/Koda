@@ -42,10 +42,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingArtistPage = MutableStateFlow<String?>(null)
     val pendingArtistPage: StateFlow<String?> = _pendingArtistPage.asStateFlow()
 
-    fun requestArtistPage(artistName: String) {
-        _pendingArtistPage.value = artistName.takeIf { it.isNotBlank() }
-    }
-
     fun consumeArtistPageRequest() {
         _pendingArtistPage.value = null
     }
@@ -481,17 +477,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             playlistRepository.moveSongInPlaylist(playlistId, fromIndex, toIndex)
         }
-    }
-
-    /** Store durations now available from the device scan for older playlist entries. */
-    suspend fun backfillLocalPlaylistDurations(playlistId: String, songs: List<Song>): Map<String, Long> {
-        val byId = _songs.value.associateBy { it.id }
-        val found = songs.asSequence()
-            .filter { it.source == SongSource.LOCAL && it.duration <= 0 }
-            .mapNotNull { song -> byId[song.id]?.duration?.takeIf { it > 0 }?.let { song.id to it } }
-            .toMap()
-        playlistRepository.updateSongDurations(playlistId, found)
-        return found
     }
 
     fun replaceLocalPlaylistSongs(playlistId: String, songs: List<Song>) {

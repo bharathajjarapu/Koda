@@ -2,7 +2,7 @@
   "uniqueId": "fonts.google:inter",
   "artifactVersion": "",
   "name": "Inter",
-  "description": "Inter typeface, bundled with the app.",
+  "description": "Inter typeface, bundled with the app, with only the variation axes Koda uses.",
   "website": "https://github.com/rsms/inter",
   "developers": [
     {

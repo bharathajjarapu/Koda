@@ -52,30 +52,6 @@ class AccountSwitcher(context: Context) {
         return profile
     }
 
-    /**
-     * The profile a long-press on the avatar would flip to, or null when there
-     * is nothing to flip back to yet.
-     */
-    fun quickSwitchTarget(): Profile? =
-        profileManager.previousProfileId.value
-            ?.takeIf { it != profileManager.activeProfileId.value }
-            ?.let { profileManager.get(it) }
-            ?: profiles.value.firstOrNull { it.id != profileManager.activeProfileId.value }
-                ?.takeIf { profiles.value.size == 2 }
-
-    /**
-     * Flip straight back to the last profile, skipping the sheet.
-     *
-     * Falls back to "the other one" when there are exactly two profiles and no
-     * history yet, because with two the intent is unambiguous - and two is the
-     * common case this shortcut exists for. Returns the profile switched to, or
-     * null when there was nothing to switch to.
-     */
-    fun quickSwitch(): Profile? {
-        val target = quickSwitchTarget() ?: return null
-        return if (switchTo(target.id)) target else null
-    }
-
     /** Remove a profile. Returns false when it is the only one left. */
     fun remove(profileId: String): Boolean =
         profileManager.remove(profileId) { prepareForActiveProfile(appContext) }
@@ -99,16 +75,5 @@ class AccountSwitcher(context: Context) {
             LikedSongsRepository.reloadForActiveProfile(context.applicationContext)
         }
 
-        /**
-         * Copy listening history, search history and likes to another profile.
-         * The copy leaves destination data in place if it already exists.
-         */
-        internal fun copyProfileScopedData(context: Context, fromProfileId: String, toProfileId: String) {
-            if (fromProfileId.isBlank() || toProfileId.isBlank() || fromProfileId == toProfileId) return
-            val appContext = context.applicationContext
-            StatsRepository.copyProfileData(appContext, fromProfileId, toProfileId)
-            SearchHistoryRepository.copyProfileData(appContext, fromProfileId, toProfileId)
-            LikedSongsRepository.copyProfileData(appContext, fromProfileId, toProfileId)
-        }
     }
 }

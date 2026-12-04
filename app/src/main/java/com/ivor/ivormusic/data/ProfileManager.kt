@@ -128,21 +128,11 @@ class ProfileManager(context: Context) {
      */
     fun setActive(id: String, commitNow: Boolean = false, beforePublish: (() -> Unit)? = null) {
         if (get(id) == null) return
-        val leaving = sharedActiveId!!.value
-        if (leaving.isNotBlank() && leaving != id) sharedPreviousId.value = leaving
         val editor = prefs.edit().putString(KEY_ACTIVE_PROFILE, id)
         if (commitNow) editor.commit() else editor.apply()
         beforePublish?.invoke()
         sharedActiveId!!.value = id
     }
-
-    /**
-     * The profile the user was on before this one, for the long-press
-     * quick-toggle. In memory only: it describes what this session has been
-     * doing, and a value restored from disk would send the first long-press
-     * after a restart somewhere the user did not just come from.
-     */
-    val previousProfileId: StateFlow<String?> get() = sharedPreviousId.asStateFlow()
 
     // ---------------- Internals ----------------
 
@@ -369,53 +359,6 @@ class ProfileManager(context: Context) {
         fun isHistoryScopedFileName(name: String, base: String, extension: String): Boolean =
             Regex("^${Regex.escape(base)}(_[A-Za-z0-9_-]+)?\\.${Regex.escape(extension)}$").matches(name)
 
-        /**
-         * Copy one store's values from [fromProfileId]'s keys to
-         * [toProfileId]'s, for a profile that should start with another's
-         * data. Never overwrites: a key the destination already holds is left
-         * alone, so a copy can only ever add.
-         */
-        internal fun copyScopedPreferences(
-            prefs: android.content.SharedPreferences,
-            bases: List<String>,
-            fromProfileId: String,
-            toProfileId: String,
-            key: (base: String, profileId: String) -> String,
-        ) {
-            val all = prefs.all
-            val editor = prefs.edit()
-            var changed = false
-            for (base in bases) {
-                val from = key(base, fromProfileId)
-                val to = key(base, toProfileId)
-                if (from == to || all.containsKey(to)) continue
-                when (val value = all[from]) {
-                    is String -> editor.putString(to, value)
-                    is Set<*> -> editor.putStringSet(to, value.filterIsInstance<String>().toSet())
-                    else -> continue
-                }
-                changed = true
-            }
-            if (changed) editor.apply()
-        }
-
-        /**
-         * [copyScopedPreferences] for a file store. Written beside the target
-         * and renamed into place, so a copy cut short leaves nothing rather
-         * than half a JSON file that would read as an empty history.
-         */
-        internal fun copyScopedFile(from: java.io.File, to: java.io.File) {
-            if (from == to || !from.isFile || to.exists()) return
-            val partial = java.io.File(to.parentFile, "${to.name}.partial")
-            runCatching {
-                from.copyTo(partial, overwrite = true)
-                if (!partial.renameTo(to)) partial.delete()
-            }.onFailure {
-                partial.delete()
-                KLog.w(TAG, "Could not copy ${from.name} to a new profile", it)
-            }
-        }
-
         private const val KEY_HISTORY_OWNER = "history_owner_profile"
         private val UNSAFE_FILE_CHARS = Regex("[^A-Za-z0-9-]")
 
@@ -430,6 +373,5 @@ class ProfileManager(context: Context) {
         @Volatile
         private var sharedActiveId: MutableStateFlow<String>? = null
 
-        private val sharedPreviousId = MutableStateFlow<String?>(null)
     }
 }

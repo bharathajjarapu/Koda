@@ -2,7 +2,7 @@
   "uniqueId": "fonts.google:robotoflex",
   "artifactVersion": "",
   "name": "Roboto Flex",
-  "description": "Roboto Flex typeface, bundled with the app.",
+  "description": "Roboto Flex typeface, bundled with the app, with only the variation axes Koda uses.",
   "website": "https://github.com/googlefonts/roboto-flex",
   "developers": [
     {

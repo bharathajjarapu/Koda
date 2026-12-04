@@ -1293,21 +1293,6 @@ class PlayerViewModel(private val context: Context) : ViewModel() {
         }
     }
     
-    /** Whether the full-screen music player is open. */
-    private val _isPlayerExpanded = MutableStateFlow(false)
-    val isPlayerExpanded: StateFlow<Boolean> = _isPlayerExpanded.asStateFlow()
-
-    fun setPlayerExpanded(expanded: Boolean) {
-        _isPlayerExpanded.value = expanded
-    }
-
-    /** Asks the host to open the full player when the host is listening. */
-    private val _playerExpandRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val playerExpandRequests: SharedFlow<Unit> = _playerExpandRequests.asSharedFlow()
-
-    fun requestPlayerExpanded() {
-        _playerExpandRequests.tryEmit(Unit)
-    }
 
     /**
      * Standby, the full-screen bedside view of the playing song. Held here

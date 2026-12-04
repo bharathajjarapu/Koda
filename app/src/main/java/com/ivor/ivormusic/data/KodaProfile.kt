@@ -1,15 +1,9 @@
 package com.ivor.ivormusic.data
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
-import com.ivor.ivormusic.util.KLog
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -116,64 +110,6 @@ class KodaProfileStore(context: Context) {
 
     val cards: StateFlow<Map<String, KodaProfileCard>> get() = shared.asStateFlow()
 
-    fun cardFor(profileId: String): KodaProfileCard = shared.value[profileId] ?: KodaProfileCard()
-
-    /** Choose a drawn avatar. A photo, if there was one, steps aside but is kept until replaced. */
-    fun setAvatar(profileId: String, avatar: KodaAvatar) {
-        write(profileId, cardFor(profileId).copy(avatar = avatar, photoPath = null))
-    }
-
-    fun clearPhoto(profileId: String) {
-        val card = cardFor(profileId)
-        card.photoPath?.let { runCatching { File(it).delete() } }
-        write(profileId, card.copy(photoPath = null))
-    }
-
-    /**
-     * Copy a picked image into app storage as a small square and use it.
-     * The original is never referenced again, so it can be moved or deleted.
-     */
-    suspend fun setPhoto(profileId: String, source: Uri): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            appContext.contentResolver.openInputStream(source)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            val smaller = minOf(bounds.outWidth, bounds.outHeight)
-            if (smaller <= 0) return@withContext false
-            val options = BitmapFactory.Options().apply {
-                inSampleSize = (smaller / PHOTO_SIZE_PX).coerceAtLeast(1)
-            }
-            val decoded = appContext.contentResolver.openInputStream(source)
-                ?.use { BitmapFactory.decodeStream(it, null, options) }
-                ?: return@withContext false
-            val side = minOf(decoded.width, decoded.height)
-            val square = Bitmap.createBitmap(
-                decoded, (decoded.width - side) / 2, (decoded.height - side) / 2, side, side
-            )
-            val scaled = if (side > PHOTO_SIZE_PX) {
-                Bitmap.createScaledBitmap(square, PHOTO_SIZE_PX, PHOTO_SIZE_PX, true)
-            } else {
-                square
-            }
-            val directory = File(appContext.filesDir, PHOTO_DIRECTORY).apply { mkdirs() }
-            // The id becomes part of a path; a restored profile keeps whatever
-            // id its backup claimed, so it is cut down to safe characters.
-            val safeId = profileId.filter { it.isLetterOrDigit() || it == '-' }.ifBlank { "profile" }
-            val target = File(directory, "$safeId.jpg")
-            target.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-            val card = cardFor(profileId)
-            write(
-                profileId,
-                card.copy(photoPath = target.absolutePath, photoVersion = System.currentTimeMillis())
-            )
-            true
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            KLog.w(TAG, "Could not use that photo", e)
-            false
-        }
-    }
-
     private fun write(profileId: String, card: KodaProfileCard) {
         synchronized(lock) {
             shared.value = shared.value + (profileId to card)
@@ -197,8 +133,6 @@ class KodaProfileStore(context: Context) {
         private const val TAG = "KodaProfileStore"
         private const val PREFS_NAME = "koda_profiles"
         private const val KEY_PREFIX = "card_"
-        private const val PHOTO_DIRECTORY = "profile_photos"
-        private const val PHOTO_SIZE_PX = 512
 
         private val lock = Any()
         private val shared = MutableStateFlow<Map<String, KodaProfileCard>>(emptyMap())

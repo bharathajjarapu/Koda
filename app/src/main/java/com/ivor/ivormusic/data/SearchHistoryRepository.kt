@@ -55,12 +55,5 @@ class SearchHistoryRepository(context: Context) {
         internal fun keyFor(context: Context, profileId: String): String =
             ProfileManager.historyScopedKey(KEY_HISTORY, profileId, context)
 
-        /** Give [toProfileId] a copy of [fromProfileId]'s searches, if it has none. */
-        internal fun copyProfileData(context: Context, fromProfileId: String, toProfileId: String) {
-            ProfileManager.copyScopedPreferences(
-                context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
-                listOf(KEY_HISTORY), fromProfileId, toProfileId
-            ) { _, profileId -> keyFor(context, profileId) }
-        }
     }
 }

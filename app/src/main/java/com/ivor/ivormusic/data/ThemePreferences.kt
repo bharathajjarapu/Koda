@@ -1299,11 +1299,6 @@ class ThemePreferences(context: Context) {
     private fun getShowRecentSearchesPreference(): Boolean =
         prefs.getBoolean(KEY_SHOW_RECENT_SEARCHES, true)
 
-    fun setShowRecentSearches(show: Boolean) {
-        prefs.edit().putBoolean(KEY_SHOW_RECENT_SEARCHES, show).apply()
-        _showRecentSearches.value = show
-    }
-
     private fun getPlaylistSwipeEnabledPreference(): Boolean =
         prefs.getBoolean(KEY_PLAYLIST_SWIPE_ENABLED, true)
 

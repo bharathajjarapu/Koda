@@ -63,18 +63,6 @@ class LikedSongsRepository(context: Context) {
             ProfileManager.historyScopedFileName(SONGS_FILE_BASE, "json", profileId, context)
         )
 
-        /** Give [toProfileId] a copy of [fromProfileId]'s likes, if it has none. */
-        internal fun copyProfileData(context: Context, fromProfileId: String, toProfileId: String) {
-            ProfileManager.copyScopedPreferences(
-                context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
-                listOf(KEY_LIKED_SONGS), fromProfileId, toProfileId
-            ) { _, profileId -> idsKeyFor(context, profileId) }
-            ProfileManager.copyScopedFile(
-                songsFileFor(context, fromProfileId),
-                songsFileFor(context, toProfileId)
-            )
-        }
-
         /**
          * Re-seed the shared flows from the newly active profile's store.
          * Resolves the profile from the stored id, so it is safe to call before

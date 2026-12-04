@@ -515,13 +515,6 @@ class StatsRepository(private val context: Context) {
             ProfileManager.historyScopedFileName(HISTORY_FILE_BASE, "json", profileId, context)
         )
 
-        /** Give [toProfileId] a copy of [fromProfileId]'s history, if it has none. */
-        internal fun copyProfileData(context: Context, fromProfileId: String, toProfileId: String) {
-            ProfileManager.copyScopedFile(
-                historyFileFor(context, fromProfileId),
-                historyFileFor(context, toProfileId)
-            )
-        }
     }
 }
 
